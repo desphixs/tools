@@ -318,7 +318,9 @@ export function renderComposition(
   }
 }
 
-export function hitTestScreenshot(settings: ScreenshotSettings, x: number, y: number) {
+export type ScreenshotResizeEdge = "left" | "right" | "top" | "bottom" | "corner";
+
+export function hitTestScreenshot(settings: ScreenshotSettings, x: number, y: number, tolerance = 10) {
   const radians = (-settings.rotation * Math.PI) / 180;
   const cx = settings.x + settings.width / 2;
   const cy = settings.y + settings.height / 2;
@@ -326,5 +328,14 @@ export function hitTestScreenshot(settings: ScreenshotSettings, x: number, y: nu
   const dy = y - cy;
   const localX = dx * Math.cos(radians) - dy * Math.sin(radians) + settings.width / 2;
   const localY = dx * Math.sin(radians) + dy * Math.cos(radians) + settings.height / 2;
-  return { inside: localX >= 0 && localX <= settings.width && localY >= 0 && localY <= settings.height, resize: localX > settings.width - 36 && localY > settings.height - 36 };
+  const inside = localX >= 0 && localX <= settings.width && localY >= 0 && localY <= settings.height;
+  const nearX = localX >= -tolerance && localX <= settings.width + tolerance;
+  const nearY = localY >= -tolerance && localY <= settings.height + tolerance;
+  let resize: ScreenshotResizeEdge | null = null;
+  if (Math.abs(localX - settings.width) <= tolerance && Math.abs(localY - settings.height) <= tolerance) resize = "corner";
+  else if (nearY && Math.abs(localX) <= tolerance) resize = "left";
+  else if (nearY && Math.abs(localX - settings.width) <= tolerance) resize = "right";
+  else if (nearX && Math.abs(localY) <= tolerance) resize = "top";
+  else if (nearX && Math.abs(localY - settings.height) <= tolerance) resize = "bottom";
+  return { inside, resize };
 }

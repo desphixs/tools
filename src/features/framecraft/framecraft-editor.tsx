@@ -57,7 +57,7 @@ import {
   validateComposition,
 } from "./model";
 import { framecraftStorage, blobToDataUrl, createAssetId, dataUrlToBlob } from "./storage";
-import { hitTestScreenshot, renderComposition, type LoadedImage } from "./render";
+import { hitTestScreenshot, renderComposition, type LoadedImage, type ScreenshotResizeEdge } from "./render";
 import { RangeControl, SelectField } from "./components/editor-controls";
 import { BackgroundControls } from "./components/background-controls";
 import { CanvasControls } from "./components/canvas-controls";
@@ -76,6 +76,7 @@ type DragState = {
   initial: Composition["screenshot"];
   mode: "move" | "resize" | "background" | "crop" | "pan";
   started: boolean;
+  resizeEdge?: ScreenshotResizeEdge;
   initialBackgroundX?: number;
   initialBackgroundY?: number;
   initialPanX?: number;
@@ -880,8 +881,9 @@ export function FramecraftEditor() {
     event.currentTarget.focus();
     const point = pointerPosition(event);
     const current = compositionRef.current;
-    const screenshotHit = current.screenshot.assetId ? hitTestScreenshot(current.screenshot, point.x, point.y) : { inside: false, resize: false };
-    if (screenshotHit.inside) {
+    const tolerance = 10 * current.canvas.width / event.currentTarget.getBoundingClientRect().width;
+    const screenshotHit = current.screenshot.assetId ? hitTestScreenshot(current.screenshot, point.x, point.y, tolerance) : { inside: false, resize: null };
+    if (screenshotHit.inside || (!cropMode && screenshotHit.resize)) {
       selectPanel("screenshot");
       dragRef.current = {
         pointerId: event.pointerId,
@@ -889,6 +891,7 @@ export function FramecraftEditor() {
         startY: point.y,
         initial: current.screenshot,
         mode: cropMode ? "crop" : screenshotHit.resize ? "resize" : "move",
+        resizeEdge: screenshotHit.resize ?? undefined,
         started: false,
       };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -920,7 +923,22 @@ export function FramecraftEditor() {
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag) {
+      const current = compositionRef.current;
+      const point = pointerPosition(event);
+      const tolerance = 10 * current.canvas.width / event.currentTarget.getBoundingClientRect().width;
+      const hit = !preview && !compare && !cropMode && current.screenshot.assetId
+        ? hitTestScreenshot(current.screenshot, point.x, point.y, tolerance) : null;
+      if (hit?.resize) {
+        const angle = current.screenshot.rotation + (hit.resize === "top" || hit.resize === "bottom" ? 90 : hit.resize === "corner" ? 45 : 0);
+        const cursors = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"];
+        event.currentTarget.style.cursor = cursors[((Math.round(angle / 45) % 4) + 4) % 4];
+      } else {
+        event.currentTarget.style.cursor = "";
+      }
+      return;
+    }
+    if (drag.pointerId !== event.pointerId) return;
     if (drag.mode === "pan") {
       setWorkspacePan({
         x: (drag.initialPanX ?? 0) + event.clientX - drag.startX,
@@ -967,18 +985,34 @@ export function FramecraftEditor() {
         }
         return { ...current, screenshot: { ...current.screenshot, x, y } };
       }
-      const nextWidth = Math.max(120, start.width + dx);
+      const edge = drag.resizeEdge ?? "corner";
+      const radians = start.rotation * Math.PI / 180;
+      const localDx = dx * Math.cos(radians) + dy * Math.sin(radians);
+      const localDy = -dx * Math.sin(radians) + dy * Math.cos(radians);
+      const clamp = (value: number, min: number) => Math.max(min, Math.min(MAX_CANVAS_DIMENSION * 2, value));
       const source = start.assetId ? images.get(start.assetId) : undefined;
       const sourceRatio = source ? source.width / source.height : start.width / start.height;
-      const nextHeight = start.aspectLocked ? nextWidth / sourceRatio : Math.max(90, start.height + dy);
+      const nextWidth = edge === "left" ? clamp(start.width - localDx, 120)
+        : edge === "right" || edge === "corner" ? clamp(start.width + localDx, 120) : start.width;
+      const nextHeight = edge === "top" ? clamp(start.height - localDy, 90)
+        : edge === "bottom" ? clamp(start.height + localDy, 90)
+        : edge === "corner" ? (start.aspectLocked ? nextWidth / sourceRatio : clamp(start.height + localDy, 90)) : start.height;
+      // Keep the opposite edge fixed, including when the screenshot is rotated.
+      const shiftX = edge === "left" ? (start.width - nextWidth) / 2 : edge === "right" || edge === "corner" ? (nextWidth - start.width) / 2 : 0;
+      const shiftY = edge === "top" ? (start.height - nextHeight) / 2 : edge === "bottom" || edge === "corner" ? (nextHeight - start.height) / 2 : 0;
+      const centerX = start.x + start.width / 2 + shiftX * Math.cos(radians) - shiftY * Math.sin(radians);
+      const centerY = start.y + start.height / 2 + shiftX * Math.sin(radians) + shiftY * Math.cos(radians);
       const shadowWidthMatchesFrame = Math.abs((start.shadowWidth ?? start.width) - start.width) < 0.01;
       const shadowHeightMatchesFrame = Math.abs((start.shadowHeight ?? start.height) - start.height) < 0.01;
       return {
         ...current,
         screenshot: {
           ...current.screenshot,
+          x: centerX - nextWidth / 2,
+          y: centerY - nextHeight / 2,
           width: nextWidth,
           height: nextHeight,
+          aspectLocked: edge === "corner" ? start.aspectLocked : false,
           shadowWidth: shadowWidthMatchesFrame ? nextWidth : start.shadowWidth ?? start.width,
           shadowHeight: shadowHeightMatchesFrame ? nextHeight : start.shadowHeight ?? start.height,
         },
@@ -991,6 +1025,7 @@ export function FramecraftEditor() {
     if (dragRef.current.mode === "pan") setIsWorkspacePanning(false);
     else if (dragRef.current.started) endEdit();
     dragRef.current = null;
+    event.currentTarget.style.cursor = "";
   };
 
   const handleCanvasKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>) => {
@@ -1216,6 +1251,7 @@ export function FramecraftEditor() {
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerEnd}
                   onPointerCancel={handlePointerEnd}
+                  onPointerLeave={(event) => { if (!dragRef.current) event.currentTarget.style.cursor = ""; }}
                   onKeyDown={handleCanvasKeyDown}
                   onKeyUp={handleCanvasKeyUp}
                   className={`absolute inset-0 h-full w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${composition.canvas.transparentCorners ? "checkerboard" : ""} ${preview || compare || activeLayer === "canvas" ? "cursor-default" : activeLayer === "background" && composition.background.type === "image" || cropMode ? "cursor-move" : composition.screenshot.assetId ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${preview ? "ring-1 ring-border/40" : "ring-1 ring-border/35"}`}
