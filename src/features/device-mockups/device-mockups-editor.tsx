@@ -64,8 +64,10 @@ function imageLabel(mimeType: string) {
 }
 
 function saveBlob(blob: Blob, filename: string) {
+  if (typeof URL.createObjectURL !== "function") throw new Error("Downloads are not supported in this browser. Try a current browser.");
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
+  if (!("download" in anchor)) { URL.revokeObjectURL(url); throw new Error("Downloads are not supported in this browser. Try a current browser."); }
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
@@ -582,10 +584,9 @@ export function DeviceMockupsEditor() {
       if (blob.size > MAX_PROJECT_BYTES) throw new Error("This project is larger than 80 MB and cannot be downloaded.");
       const date = new Date().toISOString().slice(0, 10);
       saveBlob(blob, `device-mockup-${date}.devicemockup`);
-      dirtyRef.current = false;
-      setDirty(false);
-      await deviceMockupStorage.clearDraft().catch(() => undefined);
-      setNotice("Project downloaded.");
+      // Browsers do not report whether a download was actually saved. Keep the
+      // recovery draft and dirty state until the user starts fresh or opens a project.
+      setNotice("Project download started. Check your browser’s downloads.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The project could not be downloaded.");
     } finally {
@@ -664,9 +665,9 @@ export function DeviceMockupsEditor() {
     setError(null);
     setExportOpen(false);
     try {
+      const settings = compositionRef.current;
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const canvas = document.createElement("canvas");
-      const settings = compositionRef.current;
       const format = settings.outputFormat ?? "image/png";
       if (format === "image/jpeg" && hasTransparentBackground(selectedTemplate, settings)) throw new Error("JPEG cannot preserve transparency. Choose PNG or an opaque background.");
       renderOutput(canvas, selectedTemplate, sceneImage, screenshotImage, settings, sceneLayers);
@@ -676,7 +677,7 @@ export function DeviceMockupsEditor() {
       });
       const extension = format === "image/jpeg" ? "jpg" : "png";
       saveBlob(blob, `${selectedTemplate.id}.${extension}`);
-      setNotice("Image downloaded.");
+      setNotice("Image download started. Check your browser’s downloads.");
     } catch (cause) {
       setError(cause instanceof DOMException && cause.name === "SecurityError" ? "An image blocks export. Use a mockup with same-origin or CORS-enabled assets." : cause instanceof Error ? cause.message : "The image could not be exported. Try a smaller size or another browser.");
     } finally {
