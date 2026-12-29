@@ -504,7 +504,7 @@ export function SocialAssetExporterEditor() {
       const nextAssets = [...current.assets.filter((item) => item.id === current.composition.sourceId), ...(logo ? [logo] : [])];
       commit({ ...current.composition, brand: { ...preset.brand }, selectedPlacementIds: [...preset.selectedPlacementIds], logoId: logo?.id ?? null }, nextAssets);
       setActivePlacement(preset.selectedPlacementIds[0]); setNotice(`Applied ${preset.name}.`);
-    }} onRename={async (preset, name) => { try { await saveBrandPreset({ ...preset, name }); setBrandPresets(await listBrandPresets()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not rename the preset."); } }} onDelete={async (preset) => { try { await deleteBrandPreset(preset.id); setBrandPresets(await listBrandPresets()); } catch { setError("Could not remove the preset."); } }} onReset={() => { const current = stateRef.current; commit({ ...current.composition, brand: createDefaultComposition().brand, logoId: null }, current.assets.filter((item) => item.id === current.composition.sourceId)); setNotice("Current brand reset."); }} />
+    }} onUpdate={async (preset) => { const current = stateRef.current; const logo = current.assets.find((item) => item.id === current.composition.logoId) ?? null; try { await saveBrandPreset({ ...preset, brand: { ...current.composition.brand }, selectedPlacementIds: [...current.composition.selectedPlacementIds], logo }); setBrandPresets(await listBrandPresets()); setNotice(`Updated ${preset.name}.`); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update the preset."); } }} onRename={async (preset, name) => { try { await saveBrandPreset({ ...preset, name }); setBrandPresets(await listBrandPresets()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not rename the preset."); } }} onDelete={async (preset) => { try { await deleteBrandPreset(preset.id); setBrandPresets(await listBrandPresets()); } catch { setError("Could not remove the preset."); } }} onReset={() => { const current = stateRef.current; commit({ ...current.composition, brand: createDefaultComposition().brand, logoId: null }, current.assets.filter((item) => item.id === current.composition.sourceId)); setNotice("Current brand reset."); }} />
     <section className="rounded-[var(--radius-card)] border border-border bg-card p-3 shadow-[var(--shadow-card)]">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Pack overview</h2>
@@ -557,7 +557,7 @@ export function SocialAssetExporterEditor() {
             <Field label="Text color"><ColorField label="Text color" value={composition.brand.textColor} onChange={(textColor) => updateField("brand", { ...composition.brand, textColor })} /></Field>
             <Field label="Accent"><ColorField label="Brand accent" value={composition.brand.accentColor} onChange={(accentColor) => updateField("brand", { ...composition.brand, accentColor })} /></Field>
           </div>
-          <Field label="Safe inset" hint={`${composition.brand.safeInset}%`}><input aria-label="Overlay safe inset percent" className={rangeClass} type="range" min="4" max="14" value={composition.brand.safeInset} onPointerDown={beginTransaction} onPointerUp={endTransaction} onKeyDown={(event) => event.key.startsWith("Arrow") && beginTransaction()} onKeyUp={endTransaction} onBlur={endTransaction} onChange={(event) => updateField("brand", { ...composition.brand, safeInset: Number(event.target.value) })} /></Field>
+          <Field label="Design inset" hint={`${composition.brand.safeInset}%`}><input aria-label="Overlay design inset percent" className={rangeClass} type="range" min="4" max="14" value={composition.brand.safeInset} onPointerDown={beginTransaction} onPointerUp={endTransaction} onKeyDown={(event) => event.key.startsWith("Arrow") && beginTransaction()} onKeyUp={endTransaction} onBlur={endTransaction} onChange={(event) => updateField("brand", { ...composition.brand, safeInset: Number(event.target.value) })} /></Field>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => logoPicker.current?.click()}><ImagePlus className="mr-1.5 size-3.5" />{logoAsset ? "Replace logo" : "Add logo"}</Button>
             {logoAsset && <Button type="button" size="sm" variant="ghost" onClick={() => {
@@ -593,7 +593,7 @@ export function SocialAssetExporterEditor() {
     })}
   </div>;
 
-  const safeGuides = showGuides && sourceImage ? `${composition.brand.safeInset}% inset guide on preview only` : "Preview guides off";
+  const safeGuides = showGuides && sourceImage ? `${composition.brand.safeInset}% design inset guide (not a platform safe zone)` : "Preview guides off";
   const statusColor = error ? "border-destructive/40 bg-destructive/5 text-destructive" : "border-primary/20 bg-primary/5 text-foreground";
 
   return <div className="min-h-screen bg-background pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-0">
