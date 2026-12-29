@@ -42,7 +42,8 @@ export function createGifEncoderSession(options: {
     const onAbort = () => fail(new DOMException("GIF creation cancelled.", "AbortError"));
     options.signal.addEventListener("abort", onAbort, { once: true });
 
-    worker.onerror = (event) => fail(new Error(event.message || "The GIF encoder could not start."));
+    worker.onerror = (event) => fail(new Error(event.message || "The GIF encoder stopped. Try a smaller output."));
+    worker.onmessageerror = () => fail(new Error("The GIF encoder could not read a frame. Try creating the GIF again."));
     worker.onmessage = (event: MessageEvent<EncoderResponse>) => {
       const message = event.data;
       if (message.type === "ready") {
@@ -53,14 +54,16 @@ export function createGifEncoderSession(options: {
             frameResolve = frameResolvePromise;
             frameReject = frameRejectPromise;
             const request: EncoderRequest = { type: "frame", pixels, delay };
-            worker.postMessage(request, [pixels.buffer as ArrayBuffer]);
+            try { worker.postMessage(request, [pixels.buffer as ArrayBuffer]); }
+            catch { fail(new Error("The frame could not be sent to the GIF encoder. Try a smaller output.")); }
           }),
           finish: () => new Promise<Blob>((finishResolvePromise, finishRejectPromise) => {
             if (closed) return finishRejectPromise(new Error("GIF encoding was cancelled."));
             finishResolve = finishResolvePromise;
             finishReject = finishRejectPromise;
             const request: EncoderRequest = { type: "finish" };
-            worker.postMessage(request);
+            try { worker.postMessage(request); }
+            catch { fail(new Error("The GIF could not be finalized. Try creating it again.")); }
           }),
           cancel: () => {
             fail(new Error("GIF encoding was cancelled."));
@@ -93,7 +96,8 @@ export function createGifEncoderSession(options: {
       totalFrames: options.totalFrames,
       loop: options.loop,
     };
-    worker.postMessage(request);
+    try { worker.postMessage(request); }
+    catch { fail(new Error("The GIF encoder could not start. Try creating the GIF again.")); }
   });
 }
 
