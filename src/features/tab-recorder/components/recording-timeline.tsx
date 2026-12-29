@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
-import { Pause, Play, Redo2, Scissors, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { HelpCircle, Magnet, Pause, Play, Redo2, Scissors, Trash2, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { scheduleVideoFrames } from "@/features/framecraft/video-frames";
-import { keepPlaybackInTimeline, sourceToTimeline, splitTimeline, timelineDuration, timelineToSource, type VideoClip } from "@/features/shared/video-timeline";
+import { positionedClips, splitTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
 
 function clock(time: number) {
   const seconds = Math.max(0, time);
@@ -13,118 +12,322 @@ function clock(time: number) {
 
 type Props = {
   videoRef: RefObject<HTMLVideoElement | null>;
+  recording: Blob;
+  hasAudio: boolean;
   clips: VideoClip[];
   onChange: (clips: VideoClip[]) => void;
+  onGapChange: (gap: boolean) => void;
   disabled: boolean;
 };
 
-export function RecordingTimeline({ videoRef, clips, onChange, disabled }: Props) {
+type Drag = { id: string; kind: "move" | "left" | "right"; x: number; original: ReturnType<typeof positionedClips>; changed: boolean };
+const MIN_CLIP = 0.05;
+
+export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChange, onGapChange, disabled }: Props) {
   const [position, setPosition] = useState(0);
+  const positionRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [razor, setRazor] = useState(false);
   const [selected, setSelected] = useState("");
+  const [snap, setSnap] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [help, setHelp] = useState(false);
   const [past, setPast] = useState<VideoClip[][]>([]);
   const [future, setFuture] = useState<VideoClip[][]>([]);
+  const [message, setMessage] = useState("");
+  const [thumbnails, setThumbnails] = useState<string[]>([]);
+  const [waveform, setWaveform] = useState<number[]>([]);
+  const laneRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const scrub = useRef(false);
   const duration = timelineDuration(clips);
-  const activeId = clips.some((clip) => clip.id === selected) ? selected : clips[0]?.id;
+  const items = positionedClips(clips);
 
   useEffect(() => {
+    let cancelled = false;
+    const url = URL.createObjectURL(recording);
+    const video = document.createElement("video");
+    video.preload = "auto";
+    video.muted = true;
+    video.src = url;
+    const generate = async () => {
+      const sourceDuration = videoRef.current?.duration;
+      if (!sourceDuration || !Number.isFinite(sourceDuration)) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = 120; canvas.height = 68;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      const frames: string[] = [];
+      for (let index = 0; index < 12 && !cancelled; index++) {
+        const time = Math.min(sourceDuration - 0.01, (index + 0.5) * sourceDuration / 12);
+        await new Promise<void>((resolve) => {
+          const done = () => resolve();
+          video.addEventListener("seeked", done, { once: true });
+          video.addEventListener("error", done, { once: true });
+          video.currentTime = Math.max(0, time);
+        });
+        if (cancelled) return;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        frames.push(canvas.toDataURL("image/jpeg", 0.55));
+      }
+      if (!cancelled) setThumbnails(frames);
+    };
+    void generate().catch(() => undefined);
+    if (hasAudio && typeof AudioContext !== "undefined") {
+      const audioContext = new AudioContext();
+      void recording.arrayBuffer().then((buffer) => audioContext.decodeAudioData(buffer)).then((buffer) => {
+        const channel = buffer.getChannelData(0);
+        const count = 800, samples: number[] = [];
+        const block = Math.max(1, Math.floor(channel.length / count));
+        for (let i = 0; i < count; i++) {
+          let peak = 0;
+          for (let j = i * block; j < Math.min(channel.length, (i + 1) * block); j += 16) peak = Math.max(peak, Math.abs(channel[j]));
+          samples.push(peak);
+        }
+        if (!cancelled) setWaveform(samples);
+      }).catch(() => undefined).finally(() => { void audioContext.close(); });
+    }
+    return () => { cancelled = true; video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url); };
+  }, [recording, hasAudio, videoRef]);
+
+  const seek = useCallback((time: number, pause = false) => {
+    const value = Math.max(0, Math.min(duration, time));
+    positionRef.current = value;
+    setPosition(value);
+    const clip = positionedClips(clips).find((item) => value >= item.at && value < item.at + item.end - item.start);
     const video = videoRef.current;
-    if (!video || !clips.length) return;
-    let cancelFrames = () => {};
-    const update = () => {
-      if (!video.paused) keepPlaybackInTimeline(video, clips);
-      setPosition(sourceToTimeline(clips, video.currentTime));
-      setPlaying(!video.paused && !video.ended);
+    onGapChange(!clip);
+    if (video) {
+      if (pause) { video.pause(); setPlaying(false); }
+      if (clip) {
+        const sourceTime = Math.min(clip.end - 0.001, clip.start + value - clip.at);
+        if (Math.abs(video.currentTime - sourceTime) > 0.025) video.currentTime = Math.max(0, sourceTime);
+      } else video.pause();
+    }
+  }, [clips, duration, onGapChange, videoRef]);
+
+  useEffect(() => { seek(positionRef.current); }, [seek]);
+
+  useEffect(() => {
+    if (!playing) return;
+    let frame = 0;
+    let previous = performance.now();
+    const tick = (now: number) => {
+      const value = Math.min(duration, positionRef.current + (now - previous) / 1000);
+      previous = now;
+      positionRef.current = value;
+      setPosition(value);
+      const clip = positionedClips(clips).find((item) => value >= item.at && value < item.at + item.end - item.start);
+      const video = videoRef.current;
+      onGapChange(!clip);
+      if (video) {
+        if (!clip) video.pause();
+        else {
+          const target = clip.start + value - clip.at;
+          if (Math.abs(video.currentTime - target) > 0.15) video.currentTime = target;
+          if (video.paused) void video.play().catch(() => setPlaying(false));
+        }
+      }
+      if (value >= duration) { video?.pause(); setPlaying(false); }
+      else frame = requestAnimationFrame(tick);
     };
-    const start = () => {
-      cancelFrames();
-      const last = clips[clips.length - 1];
-      if (video.currentTime >= last.end - 0.005) video.currentTime = clips[0].start;
-      update();
-      cancelFrames = scheduleVideoFrames(video, update);
-    };
-    video.addEventListener("play", start);
-    video.addEventListener("pause", update);
-    video.addEventListener("seeked", update);
-    video.addEventListener("timeupdate", update);
-    video.addEventListener("ended", update);
-    if (!video.paused) start();
-    else if (video.currentTime < clips[0].start) video.currentTime = clips[0].start;
-    return () => {
-      cancelFrames();
-      video.removeEventListener("play", start);
-      video.removeEventListener("pause", update);
-      video.removeEventListener("seeked", update);
-      video.removeEventListener("timeupdate", update);
-      video.removeEventListener("ended", update);
-    };
-  }, [clips, videoRef]);
+    frame = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(frame); videoRef.current?.pause(); };
+  }, [playing, clips, duration, onGapChange, videoRef]);
 
   const apply = (next: VideoClip[]) => {
     if (next === clips) return;
-    setPast((items) => [...items.slice(-49), clips]);
+    setPast((history) => [...history.slice(-49), clips]);
     setFuture([]);
     onChange(next);
   };
   const undo = () => {
-    const previous = past[past.length - 1];
+    const previous = past.at(-1);
     if (!previous) return;
-    setPast(past.slice(0, -1)); setFuture([clips, ...future]); onChange(previous);
+    setPast(past.slice(0, -1)); setFuture([clips, ...future]); onChange(previous); setSelected("");
   };
   const redo = () => {
     const next = future[0];
     if (!next) return;
-    setFuture(future.slice(1)); setPast([...past, clips]); onChange(next);
-  };
-  const seek = (time: number) => {
-    const video = videoRef.current;
-    setPosition(time);
-    if (video) video.currentTime = timelineToSource(clips, time);
-  };
-  const splitAt = (time: number) => {
-    const next = splitTimeline(clips, time);
-    if (next !== clips) {
-      const sourceTime = timelineToSource(clips, time);
-      const right = next.find((clip) => Math.abs(clip.start - sourceTime) < 0.001);
-      apply(next);
-      if (right) setSelected(right.id);
-      seek(time);
-    }
+    setFuture(future.slice(1)); setPast([...past, clips]); onChange(next); setSelected("");
   };
   const remove = () => {
-    if (clips.length < 2 || !activeId) return;
-    const next = clips.filter((clip) => clip.id !== activeId);
-    apply(next);
-    setSelected(next[0]?.id ?? "");
-    const video = videoRef.current;
-    if (video) { video.pause(); video.currentTime = next[0].start; }
-    setPosition(0);
+    if (!selected) return;
+    if (clips.length === 1) { setMessage("Keep at least one clip in the recording."); return; }
+    const next = items.filter((clip) => clip.id !== selected).map((clip) => ({ ...clip, timelineEnd: duration }));
+    setPlaying(false); videoRef.current?.pause(); apply(next); setSelected("");
+    setMessage("Clip removed. The empty space remains.");
   };
-  let offset = 0;
+  const split = (time: number) => {
+    const next = splitTimeline(clips, time);
+    if (next === clips) { setMessage("Move the playhead inside a clip to split it."); return; }
+    apply(next); setSelected(next.find((clip) => Math.abs((clip.at ?? 0) - time) < 0.001)?.id ?? "");
+    setMessage("Clip split.");
+  };
+  const togglePlay = () => {
+    if (playing) { setPlaying(false); videoRef.current?.pause(); }
+    else { if (positionRef.current >= duration - 0.001) seek(0); setPlaying(true); }
+  };
+  const joinLeft = () => {
+    const index = items.findIndex((clip) => clip.id === selected);
+    if (index < 0) return;
+    const at = index ? items[index - 1].at + items[index - 1].end - items[index - 1].start : 0;
+    if (Math.abs(items[index].at - at) < 0.001) return;
+    apply(items.map((clip, i) => ({ ...clip, at: i === index ? at : clip.at, timelineEnd: duration })));
+    setMessage("Clip joined to the left.");
+  };
+  const trimToPlayhead = (edge: "start" | "end") => {
+    const clip = items.find((item) => item.id === selected);
+    const time = positionRef.current;
+    if (!clip || time <= clip.at + MIN_CLIP || time >= clip.at + clip.end - clip.start - MIN_CLIP) {
+      setMessage("Select a clip and place the playhead inside it to trim.");
+      return;
+    }
+    const amount = time - clip.at;
+    apply(items.map((item) => item.id !== clip.id ? item : edge === "start"
+      ? { ...item, start: item.start + amount, at: time, timelineEnd: duration }
+      : { ...item, end: item.start + amount, timelineEnd: duration }));
+    setMessage(edge === "start" ? "Clip start trimmed." : "Clip end trimmed.");
+  };
 
-  return <section className="space-y-3 rounded-[var(--radius-card)] border bg-card p-4" aria-label="Recording timeline">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h2 className="text-sm font-semibold">Timeline</h2><p className="text-xs text-muted-foreground">Use Razor to cut a clip, then select and remove unwanted sections.</p></div>
-      <span className="text-xs tabular-nums text-muted-foreground">{clock(position)} / {clock(duration)}</span>
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.key === "Escape" && help) { setHelp(false); return; }
+      if (disabled || target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || help) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); }
+      else if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === " " && target.tagName !== "BUTTON") { event.preventDefault(); togglePlay(); }
+        else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); remove(); }
+        else if (event.key.toLowerCase() === "s") { event.preventDefault(); split(positionRef.current); }
+        else if (event.key.toLowerCase() === "v") setRazor(false);
+        else if (event.key.toLowerCase() === "c") setRazor(true);
+        else if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); seek(positionRef.current + (event.key === "ArrowLeft" ? -0.1 : 0.1), true); }
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  const timeAt = (clientX: number) => {
+    const rect = laneRef.current?.getBoundingClientRect();
+    return rect ? Math.max(0, Math.min(duration, (clientX - rect.left) / rect.width * duration)) : 0;
+  };
+  const beginScrub = (event: PointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    event.currentTarget.setPointerCapture(event.pointerId); scrub.current = true;
+    seek(timeAt(event.clientX), true);
+  };
+  const moveScrub = (event: PointerEvent<HTMLDivElement>) => {
+    if (scrub.current) seek(timeAt(event.clientX), true);
+  };
+  const startDrag = (event: PointerEvent<HTMLElement>, id: string, kind: Drag["kind"]) => {
+    event.stopPropagation();
+    if (disabled) return;
+    if (razor && kind === "move") { split(timeAt(event.clientX)); return; }
+    setPlaying(false); videoRef.current?.pause(); setSelected(id);
+    drag.current = { id, kind, x: event.clientX, original: items, changed: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveDrag = (event: PointerEvent<HTMLElement>) => {
+    const state = drag.current, width = laneRef.current?.clientWidth;
+    if (!state || !width) return;
+    const next = state.original.map((clip) => ({ ...clip, timelineEnd: duration }));
+    const index = next.findIndex((clip) => clip.id === state.id);
+    const clip = next[index];
+    const prev = next[index - 1], following = next[index + 1];
+    const previousEnd = prev ? prev.at + prev.end - prev.start : 0;
+    const nextStart = following ? following.at : duration;
+    const original = state.original[index];
+    let delta = (event.clientX - state.x) / width * duration;
+    const threshold = duration / width * 9;
+    if (state.kind === "move") {
+      let at = Math.max(previousEnd, Math.min(nextStart - (clip.end - clip.start), original.at + delta));
+      if (snap && Math.abs(at - previousEnd) < threshold) at = previousEnd;
+      if (snap && Math.abs(at + clip.end - clip.start - nextStart) < threshold) at = nextStart - (clip.end - clip.start);
+      clip.at = at;
+    } else if (state.kind === "left") {
+      const sourceLimit = (prev?.end ?? 0) - original.start;
+      delta = Math.max(previousEnd - original.at, sourceLimit, Math.min(original.end - original.start - MIN_CLIP, delta));
+      if (snap && Math.abs(original.at + delta - previousEnd) < threshold) delta = Math.max(sourceLimit, previousEnd - original.at);
+      clip.at = original.at + delta; clip.start = original.start + delta;
+    } else {
+      delta = Math.max(MIN_CLIP - (original.end - original.start), Math.min((following ? following.start : videoRef.current?.duration ?? original.end) - original.end, nextStart - (original.at + original.end - original.start), delta));
+      if (snap && Math.abs(original.at + original.end - original.start + delta - nextStart) < threshold) delta = Math.min((following ? following.start : videoRef.current?.duration ?? original.end) - original.end, nextStart - (original.at + original.end - original.start));
+      clip.end = original.end + delta;
+    }
+    state.changed = true;
+    onChange(next);
+  };
+  const endDrag = () => {
+    if (drag.current?.changed) { setPast((history) => [...history.slice(-49), drag.current!.original]); setFuture([]); }
+    drag.current = null;
+  };
+  const step = duration / (zoom >= 4 ? 20 : zoom >= 2 ? 10 : 5);
+
+  return <section className="space-y-4 rounded-[var(--radius-card)] border bg-card p-4 sm:p-5" aria-label="Recording timeline">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2 className="font-semibold">Edit recording</h2><p className="mt-1 text-xs text-muted-foreground">Split, trim, and arrange your clips.</p></div>
+      <Button variant="ghost" size="sm" onClick={() => setHelp(!help)} aria-expanded={help}><HelpCircle /> Keyboard shortcuts</Button>
     </div>
+    {help && <div className="grid gap-2 rounded-[var(--radius-control)] border bg-muted/50 p-3 text-xs sm:grid-cols-2" role="region" aria-label="Keyboard shortcuts">
+      <p><kbd>Space</kbd> Play / pause</p><p><kbd>V</kbd> Select · <kbd>C</kbd> Razor</p><p><kbd>S</kbd> Split at playhead</p><p><kbd>Delete</kbd> Remove selected clip</p><p><kbd>←</kbd> / <kbd>→</kbd> Move playhead</p><p><kbd>Ctrl/⌘ Z</kbd> Undo · <kbd>Ctrl/⌘ Shift Z</kbd> Redo</p>
+    </div>}
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" disabled={disabled || !clips.length} onClick={() => { const video = videoRef.current; if (!video) return; if (video.paused) void video.play().catch(() => undefined); else video.pause(); }}>{playing ? <Pause /> : <Play />}{playing ? "Pause" : "Play"}</Button>
-      <Button size="sm" variant={razor ? "secondary" : "outline"} aria-pressed={razor} disabled={disabled || !clips.length} onClick={() => setRazor((value) => !value)}><Scissors /> Razor</Button>
-      <Button size="sm" variant="outline" disabled={disabled || !clips.length} onClick={() => splitAt(position)}>Split at playhead</Button>
-      <Button size="sm" variant="outline" disabled={disabled || clips.length < 2} onClick={remove}><Trash2 /> Remove clip</Button>
-      <Button size="icon-sm" variant="ghost" aria-label="Undo cut" disabled={disabled || !past.length} onClick={undo}><Undo2 /></Button>
-      <Button size="icon-sm" variant="ghost" aria-label="Redo cut" disabled={disabled || !future.length} onClick={redo}><Redo2 /></Button>
+      <Button size="sm" variant="outline" onClick={togglePlay} disabled={disabled}>{playing ? <Pause /> : <Play />}{playing ? "Pause" : "Play"}</Button>
+      <span className="min-w-28 text-xs tabular-nums text-muted-foreground">{clock(position)} / {clock(duration)}</span>
       <Button size="icon-sm" variant="ghost" aria-label={muted ? "Unmute preview" : "Mute preview"} onClick={() => { const next = !muted; setMuted(next); if (videoRef.current) videoRef.current.muted = next; }}>{muted ? <VolumeX /> : <Volume2 />}</Button>
     </div>
-    <div className="flex h-12 gap-1 overflow-hidden rounded-[var(--radius-control)] bg-muted p-1" aria-label="Clips">
-      {clips.map((clip, index) => {
-        const start = offset; offset += clip.end - clip.start;
-        return <button key={clip.id} type="button" aria-label={`${razor ? "Cut" : "Select"} clip ${index + 1}, ${clock(clip.end - clip.start)} long`} aria-pressed={clip.id === activeId} disabled={disabled} onClick={(event) => { if (razor) { const rect = event.currentTarget.getBoundingClientRect(); const fraction = event.detail === 0 ? (position - start) / (clip.end - clip.start) : (event.clientX - rect.left) / rect.width; splitAt(start + Math.max(0, Math.min(1, fraction)) * (clip.end - clip.start)); } else { setSelected(clip.id); seek(start); } }} style={{ flexGrow: clip.end - clip.start, flexBasis: 0 }} className={`min-w-0 overflow-hidden rounded border px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring ${razor ? "cursor-crosshair" : ""} ${clip.id === activeId ? "border-primary bg-primary/20 text-foreground" : "border-border bg-background text-muted-foreground"}`}>Clip {index + 1}</button>;
-      })}
+    <div className="overflow-hidden rounded-[var(--radius-control)] border">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 p-2">
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="sm" variant={!razor ? "secondary" : "ghost"} aria-pressed={!razor} onClick={() => setRazor(false)}>Select</Button>
+          <Button size="sm" variant={razor ? "secondary" : "ghost"} aria-pressed={razor} onClick={() => setRazor(true)}><Scissors /> Razor</Button>
+          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => split(position)}>Split</Button>
+          <Button size="icon-sm" variant="ghost" aria-label="Delete selected clip" disabled={disabled || !selected} onClick={remove}><Trash2 /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label="Undo" disabled={disabled || !past.length} onClick={undo}><Undo2 /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label="Redo" disabled={disabled || !future.length} onClick={redo}><Redo2 /></Button>
+          <Button size="sm" variant={snap ? "secondary" : "ghost"} aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet /> Snap</Button>
+          <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={joinLeft}>Join left</Button>
+          <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={() => trimToPlayhead("start")}>Trim start</Button>
+          <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={() => trimToPlayhead("end")}>Trim end</Button>
+        </div>
+        <div className="flex items-center gap-1"><Button size="icon-sm" variant="ghost" aria-label="Zoom out timeline" onClick={() => setZoom(Math.max(1, zoom / 2))}><ZoomOut /></Button><span className="w-8 text-center text-xs tabular-nums">{zoom}×</span><Button size="icon-sm" variant="ghost" aria-label="Zoom in timeline" onClick={() => setZoom(Math.min(8, zoom * 2))}><ZoomIn /></Button><Button size="sm" variant="ghost" onClick={() => setZoom(1)}>Fit</Button></div>
+      </div>
+      <div className="overflow-x-auto p-3">
+        <div ref={laneRef} className="relative min-w-[520px] select-none" style={{ width: `${zoom * 100}%` }}>
+          <div className="relative h-8 touch-none border-b" onPointerDown={beginScrub} onPointerMove={moveScrub} onPointerUp={() => { scrub.current = false; }} onPointerCancel={() => { scrub.current = false; }} aria-label="Drag to move the playhead">
+            {Array.from({ length: zoom >= 4 ? 21 : zoom >= 2 ? 11 : 6 }, (_, i) => <span key={i} className="absolute top-1 text-[10px] tabular-nums text-muted-foreground" style={{ left: `${i * (zoom >= 4 ? 5 : zoom >= 2 ? 10 : 20)}%`, transform: i ? "translateX(-50%)" : undefined }}>{clock(i * step)}</span>)}
+          </div>
+          <div className="relative mt-2 h-16 rounded bg-muted">
+            {items.map((clip, index) => <div key={clip.id} role="button" tabIndex={0} aria-label={`Clip ${index + 1}, ${clock(clip.end - clip.start)} long`} aria-pressed={selected === clip.id} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setSelected(clip.id); } }} onPointerDown={(event) => startDrag(event, clip.id, "move")} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} style={{ left: `${clip.at / duration * 100}%`, width: `${(clip.end - clip.start) / duration * 100}%` }} className={`absolute inset-y-0 touch-none overflow-hidden rounded border bg-primary/15 px-3 py-2 text-xs text-foreground ${selected === clip.id ? "border-primary ring-2 ring-inset ring-primary" : "border-primary/30"} ${razor ? "cursor-crosshair" : "cursor-grab"}`}>
+              <span className="pointer-events-none absolute inset-0 flex overflow-hidden opacity-40">{thumbnails.length > 0 && Array.from({ length: 6 }, (_, frame) => {
+                const sourceDuration = videoRef.current?.duration || clip.end;
+                const time = clip.start + (frame + 0.5) / 6 * (clip.end - clip.start);
+                return <span key={frame} className="h-full min-w-0 flex-1 bg-cover bg-center" style={{ backgroundImage: `url("${thumbnails[Math.min(thumbnails.length - 1, Math.floor(time / sourceDuration * thumbnails.length))]}")` }} />;
+              })}</span>
+              <span className="pointer-events-none relative rounded bg-background/80 px-1 whitespace-nowrap font-medium">Clip {index + 1}</span>
+              {!razor && <><span aria-hidden="true" onPointerDown={(event) => startDrag(event, clip.id, "left")} onPointerMove={moveDrag} onPointerUp={(event) => { event.stopPropagation(); endDrag(); }} onPointerCancel={endDrag} className="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-primary/30" /><span aria-hidden="true" onPointerDown={(event) => startDrag(event, clip.id, "right")} onPointerMove={moveDrag} onPointerUp={(event) => { event.stopPropagation(); endDrag(); }} onPointerCancel={endDrag} className="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-primary/30" /></>}
+            </div>)}
+          </div>
+          {hasAudio && <div className="relative mt-1 h-7 rounded bg-muted" aria-label="Linked audio">
+            {items.map((clip) => <div key={clip.id} className="absolute inset-y-0 overflow-hidden rounded border border-primary/20 bg-primary/10" style={{ left: `${clip.at / duration * 100}%`, width: `${(clip.end - clip.start) / duration * 100}%` }}>
+              {waveform.length > 0 && <svg viewBox="0 0 100 20" preserveAspectRatio="none" className="size-full text-primary/60" aria-hidden="true">{Array.from({ length: 50 }, (_, i) => {
+                const sourceDuration = videoRef.current?.duration || clip.end;
+                const time = clip.start + i / 50 * (clip.end - clip.start);
+                const peak = waveform[Math.min(waveform.length - 1, Math.floor(time / sourceDuration * waveform.length))] || 0;
+                return <line key={i} x1={i * 2 + 1} x2={i * 2 + 1} y1={10 - peak * 9} y2={10 + peak * 9} stroke="currentColor" strokeWidth="1" />;
+              })}</svg>}
+            </div>)}
+          </div>}
+          <div className="pointer-events-none absolute bottom-0 top-6 z-10 w-0.5 bg-primary" style={{ left: `${position / (duration || 1) * 100}%` }}><span className="absolute -left-1.5 -top-1 size-3 rounded-sm bg-primary" /></div>
+          <div className="absolute bottom-0 top-5 z-20 w-5 -translate-x-1/2 cursor-ew-resize touch-none" style={{ left: `${position / (duration || 1) * 100}%` }} onPointerDown={beginScrub} onPointerMove={moveScrub} onPointerUp={() => { scrub.current = false; }} onPointerCancel={() => { scrub.current = false; }} aria-label="Drag playhead" />
+        </div>
+      </div>
     </div>
-    <label className="block text-xs text-muted-foreground" htmlFor="recording-playhead">Playhead</label>
-    <input id="recording-playhead" type="range" min={0} max={duration || 1} step={0.01} value={Math.min(position, duration)} disabled={disabled || !clips.length} onChange={(event) => seek(Number(event.target.value))} className="w-full accent-primary" />
+    <label className="sr-only" htmlFor="recording-playhead">Playhead position</label><input id="recording-playhead" type="range" min={0} max={duration || 1} step={0.01} value={Math.min(position, duration)} onChange={(event) => seek(Number(event.target.value), true)} className="sr-only" />
+    <p className="min-h-4 text-xs text-muted-foreground" role="status">{message || "Drag clip edges to trim. Delete leaves a gap; drag clips together to close it."}</p>
   </section>;
 }
