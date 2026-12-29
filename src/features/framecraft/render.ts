@@ -261,7 +261,7 @@ export function renderComposition(
   if (!ctx) throw new Error("Canvas rendering is not available in this browser.");
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  if (outputScale !== 1) ctx.scale(outputScale, outputScale);
+  ctx.setTransform(outputScale, 0, 0, outputScale, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
   if (!transparentCorners || jpegMatte) {

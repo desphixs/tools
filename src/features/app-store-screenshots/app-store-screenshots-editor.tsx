@@ -41,6 +41,14 @@ function SaveStatus({ label, warning }: { label: string; warning: boolean }) {
   return <span role="status" className={`inline-flex max-w-full items-center gap-2 rounded-full border px-2.5 py-1 text-xs ${warning ? "border-warning/30 bg-warning/10 text-warning-foreground" : "border-border bg-muted/40 text-muted-foreground"}`}><span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${warning ? "bg-warning" : "bg-primary"}`} /><span>{label}</span></span>;
 }
 
+function OverrideField({ label, overridden, onReset, children }: { label: string; overridden: boolean; onReset: () => void; children: ReactNode }) {
+  return <div className="space-y-1.5">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"><span className="font-medium">{label} · This screen</span><span className="text-muted-foreground">{overridden ? "Customized" : "Using all screens"}</span></div>
+    {children}
+    {overridden && <button type="button" onClick={onReset} className="rounded text-xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Use all screens value</button>}
+  </div>;
+}
+
 function TransformInput({ label, value, min, max, step, onCommit }: { label: string; value: number; min: number; max: number; step: number; onCommit: (value: number) => void }) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
@@ -364,9 +372,12 @@ export function AppStoreScreenshotsEditor() {
   const changeStyle = (patch: Partial<GalleryStyle>) => commit((current) => ({ ...current, style: { ...current.style, ...patch } }));
   const changeSelectedOverride = (key: keyof GalleryScreen["overrides"], value: string | number | undefined) => {
     if (!selected) return;
-    const overrides = { ...selected.overrides };
-    if (value === undefined) delete overrides[key]; else Object.assign(overrides, { [key]: value });
-    changeScreen({ overrides });
+    commit((current) => ({ ...current, screens: current.screens.map((screen) => {
+      if (screen.id !== selected.id) return screen;
+      const overrides = { ...screen.overrides };
+      if (value === undefined) delete overrides[key]; else Object.assign(overrides, { [key]: value });
+      return { ...screen, overrides };
+    }) }));
   };
 
   const selectScreen = (id: string) => { editGroup.current = null; setSelectedId(id); setSelectedElement(null); if (tab === "object") setTab("design"); };
@@ -765,12 +776,15 @@ export function AppStoreScreenshotsEditor() {
               <button type="button" aria-expanded={inspectorOpen} aria-controls="screenshot-inspector-content" onClick={() => setInspectorOpen((open) => !open)} className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring lg:hidden"><span>Design controls{selectedElement ? ` · ${selectedElementName}` : ""}</span><ChevronDown aria-hidden="true" className={`size-4 shrink-0 transition-transform ${inspectorOpen ? "rotate-180" : ""}`} /></button>
               <CardContent id="screenshot-inspector-content" className={`${inspectorOpen ? "block" : "hidden"} space-y-4 lg:block`}>
                 <div className={`grid ${selectedElement ? "grid-cols-3" : "grid-cols-2"} gap-1 rounded-[var(--radius-control)] bg-muted p-1`} role="group" aria-label="Design settings">
-                  <button type="button" aria-pressed={tab === "design"} onClick={() => setTab("design")} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:text-sm ${tab === "design" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Gallery style</button>
-                  <button type="button" aria-pressed={tab === "screenshot"} onClick={() => setTab("screenshot")} disabled={!selected} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:text-sm ${tab === "screenshot" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Selected screen</button>
-                  {selectedElement && <button type="button" aria-pressed={tab === "object"} onClick={() => setTab("object")} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:text-sm ${tab === "object" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Selected object</button>}
+                  <button type="button" aria-pressed={tab === "design"} onClick={() => setTab("design")} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:text-sm ${tab === "design" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>All screens</button>
+                  <button type="button" aria-pressed={tab === "screenshot"} onClick={() => setTab("screenshot")} disabled={!selected} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:text-sm ${tab === "screenshot" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>This screen</button>
+                  {selectedElement && <button type="button" aria-pressed={tab === "object"} onClick={() => setTab("object")} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:text-sm ${tab === "object" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Object</button>}
                 </div>
 
+                {selected && renderedElements.length > 0 && <div className="space-y-2"><p className="text-xs font-medium">Objects · This screen</p><div className="flex flex-wrap gap-1.5" role="group" aria-label="Select an object on this screen">{renderedElements.map((element) => <button key={element.type} type="button" aria-pressed={selectedElement === element.type} onClick={() => selectElement(element.type)} className={`min-h-9 rounded-[var(--radius-control)] border px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${selectedElement === element.type ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:bg-muted hover:text-foreground"}`}>{({ headline: "Headline", subtitle: "Subtitle", device: "Device frame", screenshot: "Screenshot" } satisfies Record<GalleryElement, string>)[element.type]}</button>)}</div></div>}
+
                 {tab === "design" ? <div className="space-y-4">
+                  <p className="text-xs text-muted-foreground">All screens use these settings unless a screen has its own value.</p>
                   <LayoutPicker value={project.layout} disabled={!!busy} onChange={(layout) => { setSelectedElement(null); setTab("design"); commit((current) => ({ ...current, layout })); }} />
                   <Field label="Headline"><Input maxLength={120} value={project.style.title} onChange={(event) => changeStyle({ title: event.target.value })} /></Field>
                   <Field label="Subtitle"><Input maxLength={200} value={project.style.subtitle} onChange={(event) => changeStyle({ subtitle: event.target.value })} /></Field>
@@ -799,19 +813,14 @@ export function AppStoreScreenshotsEditor() {
                     <Field label="Accent decoration"><select className={selectClass} value={project.style.decoration} onChange={(event) => changeStyle({ decoration: event.target.value as GalleryStyle["decoration"] })}><option value="none">None</option><option value="orb">Soft orb</option><option value="rule">Short rule</option></select></Field>
                     {project.style.decoration !== "none" && <Field label="Accent color"><input aria-label="Accent decoration color" type="color" value={project.style.decorationColor} onChange={(event) => changeStyle({ decorationColor: event.target.value })} className="h-9 w-full rounded border border-input bg-background p-1" /></Field>}
                   </div>
-                  {selected && <div className="border-t border-border pt-3">
-                    <p className="mb-2 text-xs font-medium">Per-screen copy override</p>
-                    <Field label="Headline"><Input maxLength={120} placeholder={project.style.title} value={selected.overrides.title ?? ""} onChange={(event) => changeSelectedOverride("title", event.target.value)} /></Field>
-                    <button type="button" onClick={() => changeSelectedOverride("title", undefined)} className="mt-1 text-[11px] text-primary hover:underline">Use gallery headline</button>
-                  </div>}
                 </div> : tab === "object" && selected && selectedElement && currentElementTransform ? <div className="space-y-4">
                   <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3">
                     <p className="text-sm font-medium">{selectedElementName}</p>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Drag the object to move it. Use the corner node to resize and the top node to rotate. These controls work the same way.</p>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Changes apply to this screen. Drag on the canvas or enter exact values below.</p>
                   </div>
                   {(selectedElement === "headline" || selectedElement === "subtitle") && <>
-                    <Field label="Text"><Input data-object-text={selectedElement} maxLength={selectedElement === "headline" ? 120 : 200} value={selectedElement === "headline" ? selectedStyle.title : selectedStyle.subtitle} onChange={(event) => changeSelectedOverride(selectedElement === "headline" ? "title" : "subtitle", event.target.value)} /></Field>
-                    <Field label="Text color"><div className="flex h-10 items-center gap-2 rounded-[var(--radius-control)] border border-input px-2"><input aria-label="Selected object text color" type="color" value={selectedStyle.textColor} onChange={(event) => changeSelectedOverride("textColor", event.target.value)} className="size-7 cursor-pointer rounded border-0 bg-transparent" /><span className="text-xs text-muted-foreground">{selectedStyle.textColor}</span></div></Field>
+                    <OverrideField label={selectedElement === "headline" ? "Headline" : "Subtitle"} overridden={selected.overrides[selectedElement === "headline" ? "title" : "subtitle"] !== undefined} onReset={() => changeSelectedOverride(selectedElement === "headline" ? "title" : "subtitle", undefined)}><Input aria-label={`${selectedElement === "headline" ? "Headline" : "Subtitle"} for this screen`} data-object-text={selectedElement} maxLength={selectedElement === "headline" ? 120 : 200} value={selectedElement === "headline" ? selectedStyle.title : selectedStyle.subtitle} onChange={(event) => changeSelectedOverride(selectedElement === "headline" ? "title" : "subtitle", event.target.value)} /></OverrideField>
+                    <OverrideField label="Text color (headline and subtitle)" overridden={selected.overrides.textColor !== undefined} onReset={() => changeSelectedOverride("textColor", undefined)}><div className="flex h-10 items-center gap-2 rounded-[var(--radius-control)] border border-input px-2"><input aria-label="Text color for this screen" type="color" value={selectedStyle.textColor} onChange={(event) => changeSelectedOverride("textColor", event.target.value)} className="size-7 cursor-pointer rounded border-0 bg-transparent" /><span className="text-xs text-muted-foreground">{selectedStyle.textColor}</span></div></OverrideField>
                   </>}
                   <div className="grid grid-cols-2 gap-3">
                     <TransformInput label="Center X (%)" value={Number(currentElementTransform.centerX.toFixed(1))} min={-100} max={200} step={0.1} onCommit={(value) => setElementTransform(selectedElement, { ...currentElementTransform, centerX: value })} />
@@ -819,33 +828,35 @@ export function AppStoreScreenshotsEditor() {
                     <TransformInput label="Scale (%)" value={Math.round(currentElementTransform.scale * 100)} min={25} max={300} step={1} onCommit={(value) => setElementTransform(selectedElement, { ...currentElementTransform, scale: value / 100 })} />
                     <TransformInput label="Rotation (°)" value={Math.round(currentElementTransform.rotation)} min={-180} max={180} step={1} onCommit={(value) => setElementTransform(selectedElement, { ...currentElementTransform, rotation: value })} />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button variant="outline" onClick={() => commit((current) => ({ ...current, screens: current.screens.map((screen) => {
                       if (screen.id !== selected.id) return screen;
                       const elementTransforms = { ...screen.elementTransforms }; delete elementTransforms[selectedElement];
                       return { ...screen, elementTransforms };
-                    }) }))}>Reset position</Button>
-                    <Button variant="outline" onClick={copyElementTransformToSet} disabled={project.screens.length < 2}>Copy to all screens</Button>
+                    }) }))}>Reset to layout</Button>
+                    <Button variant="outline" onClick={copyElementTransformToSet} disabled={project.screens.length < 2}>Apply transform to all screens</Button>
                   </div>
-                  {(selectedElement === "headline" || selectedElement === "subtitle") && <button type="button" onClick={() => {
-                    changeSelectedOverride(selectedElement === "headline" ? "title" : "subtitle", undefined);
-                    changeSelectedOverride("textColor", undefined);
-                  }} className="text-xs text-primary hover:underline">Use gallery text and color</button>}
                 </div> : selected ? <div className="space-y-4">
                   <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3"><p className="truncate text-sm font-medium">{selected.name}</p><p className="mt-1 text-xs text-muted-foreground">{selected.width} × {selected.height} · {formatFileSize(selected.bytes)}</p></div>
                   <input ref={replaceInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Replace the selected screenshot" className="sr-only" onChange={(event) => void replaceSelectedFile(event.currentTarget.files?.[0])} />
                   <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={() => replaceInputRef.current?.click()} disabled={!!busy}><Upload data-icon="inline-start" /> Replace</Button><Button variant="outline" className="flex-1" onClick={removeSelected} disabled={!!busy}><Trash2 data-icon="inline-start" /> Remove</Button></div>
-                  <Field label="Image fit"><select className={selectClass} value={selected.fit} onChange={(event) => changeScreen({ fit: event.target.value as GalleryScreen["fit"] })}><option value="cover">Fill frame · crop edges</option><option value="contain">Fit whole image · add space</option></select></Field>
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">Original screenshot pixels stay unchanged. Fit may crop to fill the selected display; warnings below show when visible edges are removed.</p>
-                  <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-xs"><input type="checkbox" checked={showSafeArea} onChange={(event) => setShowSafeArea(event.target.checked)} className="size-4 accent-primary" /><span>Show safe-area guide<span className="mt-0.5 block text-[11px] text-muted-foreground">The 6% inset is a preview guide and is not exported.</span></span></label>
+                  <Field label="Image fit · This screen"><select className={selectClass} value={selected.fit} onChange={(event) => changeScreen({ fit: event.target.value as GalleryScreen["fit"] })}><option value="cover">Fill frame · crop edges</option><option value="contain">Fit whole image · add space</option></select></Field>
+                  <p className={`rounded-[var(--radius-control)] border px-3 py-2 text-xs leading-relaxed ${currentCrop ? "border-warning/30 bg-warning/10 text-warning-foreground" : "border-border bg-muted/30 text-muted-foreground"}`}>{currentCrop ? "This screenshot may be cropped. Choose ‘Fit whole image’ or adjust the crop, and review the preview." : selected.fit === "contain" ? "The whole screenshot fits inside the frame. Extra space may appear around it." : "Review the preview to check which edges are visible."}</p>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-xs"><input type="checkbox" checked={showSafeArea} onChange={(event) => setShowSafeArea(event.target.checked)} className="size-4 accent-primary" /><span>Show safe-area guide<span className="mt-0.5 block text-[11px] text-muted-foreground">Preview guide: 6% horizontal and 4.5% vertical inset. It is not exported.</span></span></label>
                   <Field label="Crop zoom" hint={`${selected.zoom.toFixed(2)}×`}><input aria-label="Crop zoom" type="range" min={1} max={2.5} step={0.05} value={selected.zoom} onChange={(event) => changeScreen({ zoom: Number(event.target.value) })} className="h-5 w-full accent-primary" /></Field>
                   <Field label="Horizontal crop position" hint={`${selected.focalX}%`}><input aria-label="Horizontal crop position" type="range" min={-100} max={100} step={1} value={selected.focalX} onChange={(event) => changeScreen({ focalX: Number(event.target.value) })} className="h-5 w-full accent-primary" /></Field>
                   <Field label="Vertical crop position" hint={`${selected.focalY}%`}><input aria-label="Vertical crop position" type="range" min={-100} max={100} step={1} value={selected.focalY} onChange={(event) => changeScreen({ focalY: Number(event.target.value) })} className="h-5 w-full accent-primary" /></Field>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label="Headline override"><Input value={selected.overrides.title ?? ""} maxLength={120} placeholder={project.style.title} onChange={(event) => changeSelectedOverride("title", event.target.value)} /></Field>
-                    <Field label="Subtitle override"><Input value={selected.overrides.subtitle ?? ""} maxLength={200} placeholder={project.style.subtitle} onChange={(event) => changeSelectedOverride("subtitle", event.target.value)} /></Field>
+                  <div className="space-y-4 border-t border-border pt-4">
+                    <p className="text-xs text-muted-foreground">Customize this screen without changing the rest of the gallery.</p>
+                    <OverrideField label="Headline" overridden={selected.overrides.title !== undefined} onReset={() => changeSelectedOverride("title", undefined)}><Input aria-label="Headline for this screen" value={selectedStyle.title} maxLength={120} onChange={(event) => changeSelectedOverride("title", event.target.value)} /></OverrideField>
+                    <OverrideField label="Subtitle" overridden={selected.overrides.subtitle !== undefined} onReset={() => changeSelectedOverride("subtitle", undefined)}><Input aria-label="Subtitle for this screen" value={selectedStyle.subtitle} maxLength={200} onChange={(event) => changeSelectedOverride("subtitle", event.target.value)} /></OverrideField>
+                    <OverrideField label="Headline size" overridden={selected.overrides.fontSize !== undefined} onReset={() => changeSelectedOverride("fontSize", undefined)}><input aria-label="Headline size for this screen" type="range" min={24} max={160} step={1} value={selectedStyle.fontSize} onChange={(event) => changeSelectedOverride("fontSize", Number(event.target.value))} className="h-5 w-full accent-primary" /><span className="text-xs text-muted-foreground">{selectedStyle.fontSize}px</span></OverrideField>
+                    <OverrideField label="Text color" overridden={selected.overrides.textColor !== undefined} onReset={() => changeSelectedOverride("textColor", undefined)}><input aria-label="Text color for this screen" type="color" value={selectedStyle.textColor} onChange={(event) => changeSelectedOverride("textColor", event.target.value)} className="h-9 w-full rounded border border-input bg-background p-1" /></OverrideField>
+                    <p className="text-xs text-muted-foreground">Background colors apply when the shared background uses a solid color or gradient.</p>
+                    <OverrideField label="Background color / gradient start" overridden={selected.overrides.backgroundStart !== undefined} onReset={() => changeSelectedOverride("backgroundStart", undefined)}><input aria-label="Background color for this screen" type="color" value={selectedStyle.backgroundStart} onChange={(event) => changeSelectedOverride("backgroundStart", event.target.value)} className="h-9 w-full rounded border border-input bg-background p-1" /></OverrideField>
+                    <OverrideField label="Gradient end" overridden={selected.overrides.backgroundEnd !== undefined} onReset={() => changeSelectedOverride("backgroundEnd", undefined)}><input aria-label="Gradient end for this screen" type="color" value={selectedStyle.backgroundEnd} onChange={(event) => changeSelectedOverride("backgroundEnd", event.target.value)} className="h-9 w-full rounded border border-input bg-background p-1" /></OverrideField>
+                    {Object.keys(selected.overrides).length > 0 && <button type="button" onClick={() => changeScreen({ overrides: {} })} className="rounded text-xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Reset all screen style overrides</button>}
                   </div>
-                  <button type="button" onClick={() => changeScreen({ overrides: {} })} className="text-xs text-primary hover:underline">Reset screen overrides</button>
                 </div> : <p className="text-sm text-muted-foreground" role="status">Add a screen to edit its fit and crop.</p>}
 
                 <div className="space-y-2 border-t border-border pt-4">
