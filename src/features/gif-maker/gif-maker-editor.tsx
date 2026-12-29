@@ -110,6 +110,17 @@ function GeneratedGifResult({ generated, onDownload }: { generated: GeneratedGif
   </Card>;
 }
 
+function SourceLimits({ mode }: { mode: GifMode }) {
+  return <details className="rounded-[var(--radius-control)] border border-border text-sm">
+    <summary className="cursor-pointer px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Source limits</summary>
+    <div className="space-y-2 border-t border-border px-3 py-3 text-xs leading-relaxed text-muted-foreground">
+      {mode === "video" ? <p>One MP4 or WebM up to {formatBytes(MAX_VIDEO_BYTES)}. Select up to {MAX_VIDEO_CLIP_SECONDS} seconds per GIF. Playback depends on the codecs supported by your browser.</p> : <p>Up to {MAX_IMAGE_FRAMES} PNG, JPEG or WebP frames, {formatBytes(MAX_IMAGE_BYTES)} per file and {formatBytes(MAX_TOTAL_IMAGE_BYTES)} combined. Two frames are required to export.</p>}
+      <p>Each source can be up to {MAX_IMAGE_DIMENSION.toLocaleString()} pixels per side and {MAX_IMAGE_PIXELS / 1_000_000} megapixels. {mode === "images" && `The sequence can contain up to ${MAX_SEQUENCE_PIXELS / 1_000_000} megapixels in total.`}</p>
+      <p>GIF output is limited to {MAX_OUTPUT_DIMENSION} pixels on its longest side{mode === "video" ? ` and ${MAX_VIDEO_FPS} frames per second` : ""}. Larger sources and longer sequences may take more time and memory.</p>
+    </div>
+  </details>;
+}
+
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className={fieldClassName}>
@@ -733,6 +744,7 @@ export function GifMakerEditor() {
               {preparingSources && <Button type="button" variant="outline" onClick={() => sourcePreparation.current?.abort()}>Cancel loading</Button>}
               <p className="text-xs text-muted-foreground">Your files stay on this device.</p>
             </div>
+            <SourceLimits mode={mode} />
             {error && <p className="rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
             {notice && !error && <p className="text-sm text-muted-foreground" role="status">{notice}</p>}
             {generated && <GeneratedGifResult generated={generated} onDownload={downloadGif} />}
@@ -841,6 +853,7 @@ export function GifMakerEditor() {
                     ) : (
                       <div className="space-y-3">
                         <Button type="button" variant="outline" className="w-full" onClick={() => addImageInputRef.current?.click()} disabled={busy || preparingSources || images.length >= MAX_IMAGE_FRAMES}><Plus data-icon="inline-start" /> Add images</Button>
+                        <p className="text-xs text-muted-foreground">{images.length} of {MAX_IMAGE_FRAMES} frames · {formatBytes(images.reduce((total, frame) => total + frame.file.size, 0))} of {formatBytes(MAX_TOTAL_IMAGE_BYTES)}</p>
                         <DragDropProvider onDragEnd={handleImageDragEnd}>
                           <div className="space-y-2 pr-1" role="list" aria-label="Image frame order">
                             {images.map((image, index) => (
@@ -874,6 +887,8 @@ export function GifMakerEditor() {
                   </TabsContent>
                 </Tabs>
 
+                <SourceLimits mode={mode} />
+
                 <div className="border-t border-border pt-4">
                   <h3 className="mb-3 text-sm font-medium">Output</h3>
                   <div className="space-y-3">
@@ -887,6 +902,7 @@ export function GifMakerEditor() {
                       </select>
                     </Field>
                     <p className="text-xs text-muted-foreground">Smaller files use fewer pixels{mode === "video" ? " and frames" : ""}; higher quality can take longer and use more space.</p>
+                    <p className="text-xs text-muted-foreground">Keep this tab open while exporting. Background tabs may process more slowly.</p>
                     <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3 text-sm">
                       <p>{outputDimensions.width} × {outputDimensions.height} px · {frameCount} frames</p>
                       <p className="mt-1 text-xs text-muted-foreground">{sizeEstimate !== null ? `Rough estimate: ${formatBytes(sizeEstimate)}. Actual size can vary greatly with content and settings.` : "File size depends on the content and is shown after export."}</p>
