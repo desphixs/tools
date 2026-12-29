@@ -41,7 +41,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect, onNaviga
   };
   const clearFilters = () => { setQuery(""); setCategory("all"); setOrientation("all"); setTag("all"); setScreenCount("all"); setFavoritesOnly(false); };
 
-  return <aside id="mockup-library" className="order-3 min-w-0 scroll-mt-4 border-t border-border bg-background xl:order-1 xl:flex xl:min-h-0 xl:flex-col xl:border-r xl:border-t-0" aria-label="Mockup library">
+  return <aside id="mockup-library" className="mockup-sidebar order-3 min-w-0 scroll-mt-28 border-t border-border bg-background xl:order-1 xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain xl:border-r xl:border-t-0" aria-label="Mockup library">
     <div className="space-y-3 border-b border-border px-4 py-4">
       <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Mockups</h2><button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)} className={`rounded-[var(--radius-control)] border px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-ring ${favoritesOnly ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground"}`}><Heart aria-hidden="true" className={`mr-1 inline size-3 ${favoritesOnly ? "fill-current" : ""}`} /> Favorites</button></div>
       <p className="text-xs text-muted-foreground">{selected ? `Selected: ${selected.name}` : "Choose a scene"}</p>
@@ -61,7 +61,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect, onNaviga
       <div className="flex flex-wrap gap-x-3 gap-y-2 text-xs"><Link href="/tools/device-mockups/custom" onClick={onNavigate} className="min-h-8 py-1 text-primary underline underline-offset-2">Custom mockups</Link><Link href="/tools/device-mockups/studio" onClick={onNavigate} className="min-h-8 py-1 text-primary underline underline-offset-2">Batch studio</Link><a href="#mockup-preview" className="min-h-8 py-1 text-primary underline underline-offset-2 xl:hidden">View preview</a></div>
       {!loading && <p className="text-xs text-muted-foreground" role="status">{results.length} {results.length === 1 ? "mockup" : "mockups"}</p>}
     </div>
-    <div className="grid grid-cols-2 content-start gap-3 p-3 sm:grid-cols-3 xl:min-h-0 xl:flex-1 xl:grid-cols-1 xl:overflow-y-auto">
+    <div className="grid grid-cols-2 content-start gap-3 p-3 sm:grid-cols-3 xl:grid-cols-1">
       {loading && <p className="col-span-full py-6 text-center text-sm text-muted-foreground">Loading mockups…</p>}
       {!loading && results.length === 0 && <div className="col-span-full py-6 text-center text-sm text-muted-foreground"><p>No mockups match these filters.</p><button type="button" onClick={clearFilters} className="mt-2 underline">Clear filters</button></div>}
       {results.map((item) => {

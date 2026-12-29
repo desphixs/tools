@@ -1,5 +1,6 @@
 "use client";
 
+import "./device-mockups.css";
 import Link from "next/link";
 import {
   ArrowDownToLine,
@@ -795,15 +796,15 @@ export function DeviceMockupsEditor() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <div className="flex min-h-screen flex-col bg-background xl:h-dvh xl:min-h-0 xl:overflow-hidden">
       <SocialTransferBanner onImport={addImage} onReturn={async () => { await deviceMockupStorage.saveDraft({ key: "active", composition: compositionRef.current, asset: assetRef.current, updatedAt: Date.now() }); }} disabled={!storageReady || Boolean(recovery) || busy !== null} />
-      <div className="flex min-h-16 flex-wrap items-center gap-3 border-b border-border px-4 py-2 sm:px-6">
+      <div className="sticky top-0 z-30 flex min-h-16 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-background px-4 py-2 sm:px-6">
         <Link href="/" onClick={handleHomeNavigation} aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
           <ArrowLeft className="size-4" />
         </Link>
         <ToolBrandMark />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold">Device Mockups</h1>
+          <h1 className="truncate text-sm font-semibold">Device Mockup Maker</h1>
           <p className="text-xs text-muted-foreground">{dirty ? "Changes not downloaded" : "Create a device mockup"}</p>
         </div>
         <div className="flex items-center gap-1">
@@ -840,10 +841,10 @@ export function DeviceMockupsEditor() {
       </div>
 
       <nav aria-label="Editor sections" className="flex gap-2 overflow-x-auto border-b border-border bg-background px-4 py-2 text-xs xl:hidden"><a href="#mockup-library" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Choose mockup</a><a href="#screenshot-panel" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Screenshot &amp; crop</a></nav>
-      <main className="grid flex-1 grid-cols-1 xl:h-[calc(100dvh-4rem)] xl:min-h-0 xl:grid-cols-[260px_minmax(0,1fr)_320px] xl:overflow-hidden">
+      <main className="grid flex-1 grid-cols-1 xl:min-h-0 xl:grid-cols-[260px_minmax(0,1fr)_320px] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden">
         <MockupLibrary templates={templates} selected={selectedTemplate} loading={!catalogReady} onSelect={selectTemplate} onNavigate={handleHomeNavigation} />
 
-        <section id="mockup-preview" className="order-1 flex min-h-[48vh] scroll-mt-4 flex-col bg-workspace xl:order-2 xl:min-h-0" aria-label="Mockup preview">
+        <section id="mockup-preview" className="order-1 flex min-h-[48vh] scroll-mt-28 flex-col bg-workspace xl:order-2 xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain" aria-label="Mockup preview">
           <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 text-xs text-muted-foreground">
             <span className="truncate">{selectedTemplate?.name ?? "Preview"}</span>
             <span className="shrink-0 tabular-nums">{dimensions ? `${dimensions.width} × ${dimensions.height}` : ""}</span>
@@ -870,7 +871,7 @@ export function DeviceMockupsEditor() {
           </div>
         </section>
 
-        <aside id="screenshot-panel" className="order-2 flex min-w-0 scroll-mt-4 flex-col border-t border-border bg-background xl:order-3 xl:min-h-0 xl:overflow-y-auto xl:border-l xl:border-t-0">
+        <aside id="screenshot-panel" className="mockup-sidebar order-2 flex min-w-0 scroll-mt-28 flex-col border-t border-border bg-background xl:order-3 xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain xl:border-l xl:border-t-0">
           <div className="border-b border-border px-4 py-4">
             <div className="flex items-start justify-between gap-3">
               <div>

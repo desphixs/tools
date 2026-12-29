@@ -44,6 +44,42 @@ export function FramecraftThumbnail() {
   );
 }
 
+export function ScreenRecorderThumbnail() {
+  return (
+    <svg viewBox="0 0 360 190" className="h-full w-full" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="recorder-wash" x1="0" y1="0" x2="1" y2="1">
+          <stop stopColor="#d9ccfb" />
+          <stop offset="0.52" stopColor="#f4eff7" />
+          <stop offset="1" stopColor="#f2d0c3" />
+        </linearGradient>
+        <filter id="recorder-shadow" x="-20%" y="-25%" width="140%" height="160%">
+          <feDropShadow dx="0" dy="5" stdDeviation="5" floodColor="#65576f" floodOpacity="0.15" />
+        </filter>
+      </defs>
+      <rect width="360" height="190" rx="22" fill="url(#recorder-wash)" />
+      <g filter="url(#recorder-shadow)">
+        <rect x="75" y="27" width="210" height="136" rx="13" fill="#fff" />
+        <path d="M75 40a13 13 0 0 1 13-13h184a13 13 0 0 1 13 13v6H75Z" fill="#faf9fc" />
+        <circle cx="88" cy="37" r="2.5" fill="#d5cbdc" />
+        <circle cx="97" cy="37" r="2.5" fill="#d5cbdc" />
+        <circle cx="106" cy="37" r="2.5" fill="#d5cbdc" />
+        <rect x="240" y="32" width="31" height="10" rx="5" fill="#f9e1e4" />
+        <circle cx="247" cy="37" r="2.5" fill="#d86b7b" />
+        <rect x="88" y="56" width="184" height="65" rx="6" fill="#eee8f7" />
+        <circle cx="180" cy="88.5" r="13" fill="#fff" opacity="0.9" />
+        <path d="m177 82 10 6.5-10 6.5Z" fill="#a49abe" />
+        <rect x="88" y="131" width="184" height="19" rx="5" fill="#f4f1f8" />
+        <rect x="92" y="135" width="63" height="11" rx="3" fill="#d7cef0" />
+        <rect x="158" y="135" width="54" height="11" rx="3" fill="#e2daf3" />
+        <rect x="215" y="135" width="53" height="11" rx="3" fill="#d7cef0" />
+        <path d="M176 128v22" stroke="#8772d0" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="176" cy="128" r="3" fill="#8772d0" />
+      </g>
+    </svg>
+  );
+}
+
 export function CollageThumbnail() {
   return (
     <svg viewBox="0 0 360 190" className="h-full w-full" aria-hidden="true" focusable="false">
@@ -84,14 +120,29 @@ export function DeviceMockupsThumbnail() {
           <stop stopColor="#eee8fa" />
           <stop offset="1" stopColor="#f8efec" />
         </linearGradient>
+        <filter id="device-mockup-shadow" x="-20%" y="-20%" width="140%" height="160%">
+          <feDropShadow dx="0" dy="5" stdDeviation="5" floodColor="#65576f" floodOpacity="0.16" />
+        </filter>
       </defs>
       <rect width="360" height="190" rx="22" fill="url(#device-mockup-wash)" />
-      <ellipse cx="180" cy="165" rx="96" ry="5" fill="#766d7c" opacity="0.1" />
-      <rect x="102" y="24" width="156" height="116" rx="11" fill="#fbfafc" stroke="#817a88" strokeWidth="2" />
-      <rect x="110" y="32" width="140" height="100" rx="5" fill="url(#device-mockup-screen)" />
-      <circle cx="180" cy="28" r="1.5" fill="#b6b0bd" />
-      <path d="M96 142h168l19 18c2 2 0 4-4 4H81c-4 0-6-2-4-4Z" fill="#fbfafc" stroke="#d1cbd7" strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M158 144h44l7 7h-58Z" fill="#e8e3ec" />
+      <ellipse cx="180" cy="165" rx="109" ry="6" fill="#766d7c" opacity="0.08" />
+      <g filter="url(#device-mockup-shadow)">
+        <rect x="139" y="29" width="145" height="100" rx="10" fill="#fbfafc" stroke="#bdb5c6" strokeWidth="1.5" />
+        <rect x="146" y="36" width="131" height="78" rx="5" fill="url(#device-mockup-screen)" />
+        <rect x="155" y="45" width="55" height="5" rx="2.5" fill="#c2b7dc" />
+        <rect x="155" y="55" width="37" height="4" rx="2" fill="#d4cbe6" />
+        <rect x="222" y="47" width="43" height="53" rx="5" fill="#d9cfee" />
+        <path d="M202 129h19l3 14h-25Z" fill="#eeeaf1" stroke="#c9c2ce" strokeWidth="1.2" />
+        <rect x="190" y="142" width="43" height="4" rx="2" fill="#d9d2dd" />
+        <rect x="72" y="63" width="146" height="84" rx="9" fill="#fbfafc" stroke="#bdb5c6" strokeWidth="1.5" />
+        <rect x="79" y="70" width="132" height="68" rx="4" fill="#ece6f7" />
+        <rect x="88" y="79" width="30" height="50" rx="3" fill="#d7cdee" />
+        <rect x="125" y="79" width="76" height="25" rx="3" fill="#f8f4fa" />
+        <rect x="125" y="110" width="48" height="4" rx="2" fill="#cbc0e1" />
+        <rect x="125" y="119" width="64" height="4" rx="2" fill="#d7cfea" />
+        <path d="M67 148h156l12 11c2 2 0 4-3 4H58c-3 0-5-2-3-4Z" fill="#fbfafc" stroke="#d1cbd7" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M126 149h39l5 5h-49Z" fill="#e7e1ec" />
+      </g>
     </svg>
   );
 }

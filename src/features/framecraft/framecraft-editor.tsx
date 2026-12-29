@@ -679,7 +679,7 @@ export function FramecraftEditor() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `framecraft-${new Date().toISOString().slice(0, 10)}.framecraft`;
+      link.download = `media-styler-${new Date().toISOString().slice(0, 10)}.framecraft`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       dirtyRef.current = false;
@@ -850,7 +850,7 @@ export function FramecraftEditor() {
       const asset = await framecraftStorage.getAsset(id).catch(() => undefined) ?? volatileAssetsRef.current.get(id);
       if (!asset) throw new Error("The source video is missing. Add it again.");
       const blob = await exportStyledVideo({ blob: asset.blob, assetId: id, composition: compositionRef.current, images, bitsPerSecond: videoQuality === "high" ? 8_000_000 : videoQuality === "medium" ? 4_000_000 : 2_000_000, onProgress: (value) => setBusy(`Rendering video: ${Math.round(value * 100)}%`), clips: asset.timeline, startTime: trim?.start, endTime: trim?.end, signal: controller.signal });
-      downloadBlob(blob, `framecraft-video.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+      downloadBlob(blob, `media-styler-video.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       setExportDialogOpen(false); setNotice("Video downloaded.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The video could not be exported."); }
     finally { exportAbortRef.current = null; setBusy(null); }
@@ -872,7 +872,7 @@ export function FramecraftEditor() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `framecraft-${output.width}x${output.height}.${exportFormat === "jpeg" ? "jpg" : "png"}`;
+      link.download = `media-styler-${output.width}x${output.height}.${exportFormat === "jpeg" ? "jpg" : "png"}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setExportDialogOpen(false);
@@ -1304,7 +1304,7 @@ export function FramecraftEditor() {
             <span className="h-5 w-px bg-border" aria-hidden="true" />
             <ToolBrandMark />
             <div className="min-w-0">
-              <div className="flex items-center gap-2"><h1 className="truncate text-sm font-semibold">Framecraft</h1>{dirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" aria-label="Unsaved changes" />}</div>
+              <div className="flex items-center gap-2"><h1 className="truncate text-sm font-semibold">Media Styler</h1>{dirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" aria-label="Unsaved changes" />}</div>
             </div>
           </div>
           <div className="flex items-center gap-0.5 sm:gap-1">

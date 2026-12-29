@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { MouseEventHandler } from "react";
 import { AppHeaderNavigation } from "@/components/app-header-navigation";
 import { BrandLogo } from "@/components/brand-logo";
+import { GithubIcon } from "@/components/github-icon";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AuthControl } from "@/features/auth/components/auth-control";
 
@@ -26,9 +27,15 @@ export function AppHeader({
         <AppHeaderNavigation>
           {showToolsLink && (
             <Link href="/" onClick={onHomeClick} className="app-header-link sm:hidden">
-              All tools
+              Home
             </Link>
           )}
+          <Link href="/tools" className="app-header-link">
+            More tools
+          </Link>
+          <a href="https://github.com/desphixs/tools" target="_blank" rel="noopener noreferrer" className="app-header-link gap-2">
+            <GithubIcon /> GitHub
+          </a>
           <Link href="/pricing" className="app-header-link">
             Pricing
           </Link>

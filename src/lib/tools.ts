@@ -6,6 +6,7 @@ import {
   DeviceMockupsThumbnail,
   FramecraftThumbnail,
   GifMakerThumbnail,
+  ScreenRecorderThumbnail,
   SocialAssetExporterThumbnail,
 } from "@/components/tool-thumbnails";
 
@@ -26,7 +27,7 @@ export type ToolCard = {
 export const tools: readonly ToolCard[] = [
   {
     id: "framecraft",
-    name: "Framecraft",
+    name: "Media Styler",
     description: "Style images and videos with backgrounds, borders, and shadows.",
     seoDescription: "Style images and videos with custom backgrounds, crop controls, borders, and shadows. Export locally from your browser.",
     keywords: ["screenshot editor", "screenshot styling", "product screenshot", "screenshot background", "image border", "image shadow"],
@@ -39,16 +40,16 @@ export const tools: readonly ToolCard[] = [
   },
   {
     id: "tab-recorder",
-    name: "Tab Recorder",
-    description: "Record a browser tab and choose your output size.",
-    seoDescription: "Record a browser tab locally, crop to your chosen size, and download or style your video in Framecraft.",
-    keywords: ["browser tab recorder", "screen recording", "video capture"],
-    features: ["Browser tab recording", "Custom output size", "Optional tab audio", "Download or style in Framecraft"],
+    name: "Screen Recorder & Editor",
+    description: "Record and edit your screen.",
+    seoDescription: "Record and edit a browser tab, window, or screen locally. Trim clips, adjust the output size, and download or style your video in Media Styler.",
+    keywords: ["browser tab recorder", "screen recorder", "window recorder", "video capture"],
+    features: ["Tab, window, or screen recording", "Custom output size", "Optional shared audio", "Download or style in Media Styler"],
     href: "/tools/tab-recorder",
     category: "Video",
     icon: Film,
     status: "available",
-    thumbnail: FramecraftThumbnail,
+    thumbnail: ScreenRecorderThumbnail,
   },
   {
     id: "collage-maker",
@@ -65,7 +66,7 @@ export const tools: readonly ToolCard[] = [
   },
   {
     id: "device-mockups",
-    name: "Device Mockups",
+    name: "Device Mockup Maker",
     description: "Place screenshots inside laptop and monitor mockups.",
     seoDescription: "Place a screenshot inside realistic laptop and monitor mockups. Choose a device scene, position the screen, and export a polished PNG or JPEG image.",
     keywords: ["device mockup generator", "laptop mockup", "monitor mockup", "screenshot mockup", "product screenshot mockup"],
@@ -118,3 +119,7 @@ export const tools: readonly ToolCard[] = [
 ];
 
 export type Tool = ToolCard;
+
+const featuredToolIds = new Set(["framecraft", "tab-recorder", "device-mockups"]);
+export const featuredTools = tools.filter((tool) => featuredToolIds.has(tool.id));
+export const moreTools = tools.filter((tool) => !featuredToolIds.has(tool.id));
