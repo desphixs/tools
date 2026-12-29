@@ -8,6 +8,7 @@ import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { GalleryCanvas } from "./components/gallery-canvas";
 import { LayoutPicker } from "./components/layout-picker";
 import { ScreenStrip } from "./components/screen-strip";
+import { GalleryOverview } from "./components/gallery-overview";
 import {
   ArrowLeft, ArrowRight, ChevronDown, Download, Eye, FolderOpen,
   ImagePlus, LoaderCircle, Redo2, RotateCcw, Trash2, Undo2, Upload, X,
@@ -120,6 +121,7 @@ export function AppStoreScreenshotsEditor() {
   const [overflow, setOverflow] = useState(false);
   const [showSafeArea, setShowSafeArea] = useState(false);
   const [presentation, setPresentation] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const [presentationIndex, setPresentationIndex] = useState(0);
   const projectRef = useRef(project);
   const assetsRef = useRef(assets);
@@ -130,6 +132,7 @@ export function AppStoreScreenshotsEditor() {
   const backgroundInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
+  const previewHeadingRef = useRef<HTMLDivElement>(null);
   const draggedId = useRef<string | null>(null);
   const transformStartProject = useRef<GalleryProject | null>(null);
   const editGroup = useRef<{ input: HTMLInputElement; started: boolean } | null>(null);
@@ -252,6 +255,7 @@ export function AppStoreScreenshotsEditor() {
   const undo = () => {
     editGroup.current = null;
     const previous = undoStack.current.pop(); if (!previous) return;
+    if (!previous.screens.length) setOverviewOpen(false);
     redoStack.current = [...redoStack.current, projectRef.current];
     const restoredScreen = previous.screens.find((screen) => !projectRef.current.screens.some((item) => item.id === screen.id));
     if (restoredScreen) setSelectedId(restoredScreen.id);
@@ -262,6 +266,7 @@ export function AppStoreScreenshotsEditor() {
   const redo = () => {
     editGroup.current = null;
     const next = redoStack.current.pop(); if (!next) return;
+    if (!next.screens.length) setOverviewOpen(false);
     undoStack.current = [...undoStack.current, projectRef.current];
     const restoredScreen = next.screens.find((screen) => !projectRef.current.screens.some((item) => item.id === screen.id));
     if (restoredScreen) setSelectedId(restoredScreen.id);
@@ -312,6 +317,7 @@ export function AppStoreScreenshotsEditor() {
   const removeSelected = () => {
     if (!selected) return;
     const nextScreens = project.screens.filter((screen) => screen.id !== selected.id);
+    if (!nextScreens.length) setOverviewOpen(false);
     commit({ ...project, screens: nextScreens });
     setSelectedId(nextScreens[Math.min(selectedIndex, nextScreens.length - 1)]?.id ?? null);
     setSelectedElement(null); setTab("design");
@@ -380,7 +386,8 @@ export function AppStoreScreenshotsEditor() {
     }) }));
   };
 
-  const selectScreen = (id: string) => { editGroup.current = null; setSelectedId(id); setSelectedElement(null); if (tab === "object") setTab("design"); };
+  const selectScreen = (id: string) => { editGroup.current = null; setSelectedId(id); setSelectedElement(null); if (id !== selectedId) setRenderedElements([]); if (tab === "object") setTab("design"); };
+  const closeOverview = () => { setOverviewOpen(false); window.requestAnimationFrame(() => previewHeadingRef.current?.focus()); };
   const selectElement = (element: GalleryElement) => { setSelectedElement(element); setTab("object"); setInspectorOpen(true); };
   const showInspector = () => {
     setInspectorOpen(true);
@@ -457,9 +464,10 @@ export function AppStoreScreenshotsEditor() {
   };
   const screenDragStart = (event: DragEvent, id: string) => { draggedId.current = id; event.dataTransfer.effectAllowed = "move"; };
   const screenDrop = (event: DragEvent, targetId: string) => {
-    event.preventDefault();
     const from = draggedId.current;
-    if (from) moveScreen(from, project.screens.findIndex((screen) => screen.id === targetId));
+    if (!from) return;
+    event.preventDefault(); event.stopPropagation();
+    moveScreen(from, project.screens.findIndex((screen) => screen.id === targetId));
     draggedId.current = null;
   };
 
@@ -600,7 +608,7 @@ export function AppStoreScreenshotsEditor() {
   const reset = () => {
     if (sampleActive.current) { if (window.confirm("Close the sample and discard its changes? Your previous set will be restored.")) exitSample(); return; }
     if (recoveryPending && !window.confirm("Start a new set and replace the incomplete local draft? Open a project backup first if you have one.")) return;
-    setRecoveryPending(false);
+    setRecoveryPending(false); setOverviewOpen(false);
     const fresh = createDefaultProject(); commit(fresh); setSelectedId(null); setSelectedElement(null); setTab("design"); setNotice("Started a new screenshot set. Use Undo to restore the previous set.");
   };
 
@@ -613,7 +621,7 @@ export function AppStoreScreenshotsEditor() {
     projectRef.current = previous.project; setProject(previous.project);
     assetsRef.current = previous.assets; setAssets(previous.assets);
     undoStack.current = previous.undo; redoStack.current = previous.redo;
-    setSelectedId(previous.selectedId); setSelectedElement(null); setTab("design");
+    setSelectedId(previous.selectedId); setSelectedElement(null); setTab("design"); setOverviewOpen(false);
     beforeSample.current = null; sampleActive.current = false; setSampleMode(false);
     setError(null); setNotice("Sample closed. Your previous set is unchanged.");
   };
@@ -673,6 +681,7 @@ export function AppStoreScreenshotsEditor() {
       <input ref={backgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose a background image" className="sr-only" onChange={(event) => void addBackgroundFile(event.currentTarget.files?.[0])} />
       <input ref={projectInputRef} type="file" accept=".appshots,application/json" aria-label="Open an App Store Screenshots project" className="sr-only" onChange={(event) => void importProject(event.currentTarget.files?.[0])} />
       <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose one or more app screenshots" multiple className="sr-only" onChange={handleFileChange} />
+      <input ref={replaceInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Replace the selected screenshot" className="sr-only" onChange={(event) => void replaceSelectedFile(event.currentTarget.files?.[0])} />
       <main className="mx-auto w-full max-w-[1600px] min-w-0 px-4 pb-28 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pb-10">
         <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -741,13 +750,14 @@ export function AppStoreScreenshotsEditor() {
           </div>
         </div>
 
-        <div className={`${!ready || !project.screens.length || recoveryPending ? "hidden" : "grid"} min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]`}>
+        {overviewOpen && ready && project.screens.length > 0 && !recoveryPending && <GalleryOverview project={project} selectedId={selectedId} imageUrls={Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, asset.url]))} onClose={closeOverview} onPresent={() => openPresentation()} onEdit={(id) => { selectScreen(id); closeOverview(); }} />}
+        <div className={`${!ready || !project.screens.length || recoveryPending || overviewOpen ? "hidden" : "grid"} min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]`}>
           <div className="min-w-0">
             <Card className="overflow-hidden">
               <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/70 pb-3">
-                <div className="min-w-0"><CardTitle>{selected ? `Screen ${selectedIndex + 1} of ${project.screens.length}` : "Gallery preview"}</CardTitle><CardDescription className="mt-1 truncate" title={selected?.name}>{selected ? selected.name : "Add screenshots to see your gallery."}</CardDescription></div>
+                <div ref={previewHeadingRef} tabIndex={-1} className="min-w-0 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><CardTitle>{selected ? `Screen ${selectedIndex + 1} of ${project.screens.length}` : "Gallery preview"}</CardTitle><CardDescription className="mt-1 truncate" title={selected?.name}>{selected ? selected.name : "Add screenshots to see your gallery."}</CardDescription></div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <Button variant="outline" size="sm" onClick={() => openPresentation()} disabled={!project.screens.length || !!busy}><Eye data-icon="inline-start" /> Preview set</Button>
+                  <Button variant="outline" size="sm" onClick={() => setOverviewOpen(true)} disabled={!project.screens.length || !!busy}><Eye data-icon="inline-start" /> View gallery</Button>
                   {selected && <Button variant="ghost" size="icon" aria-label="Remove selected screen" onClick={removeSelected} disabled={!!busy}><Trash2 /></Button>}
                 </div>
               </CardHeader>
@@ -766,7 +776,7 @@ export function AppStoreScreenshotsEditor() {
                   {selectedElement && <button type="button" onClick={showInspector} className="rounded text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:hidden">Edit {selectedElementName.toLowerCase()}</button>}
                 </div>}
               </CardContent>
-              <ScreenStrip screens={project.screens} selectedId={selectedId} imageUrls={Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, asset.url]))} totalBytes={totalBytes} busy={!!busy} onAdd={() => fileInputRef.current?.click()} onSelect={selectScreen} onMove={moveScreen} onDragStart={screenDragStart} onDragEnd={() => { draggedId.current = null; }} onDrop={screenDrop} />
+              <ScreenStrip screens={project.screens} selectedId={selectedId} imageUrls={Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, asset.url]))} totalBytes={totalBytes} busy={!!busy} onAdd={() => fileInputRef.current?.click()} onReplace={() => replaceInputRef.current?.click()} onRemove={removeSelected} onSelect={selectScreen} onMove={moveScreen} onDragStart={screenDragStart} onDragEnd={() => { draggedId.current = null; }} onDrop={screenDrop} />
             </Card>
           </div>
 
@@ -838,7 +848,6 @@ export function AppStoreScreenshotsEditor() {
                   </div>
                 </div> : selected ? <div className="space-y-4">
                   <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3"><p className="truncate text-sm font-medium">{selected.name}</p><p className="mt-1 text-xs text-muted-foreground">{selected.width} × {selected.height} · {formatFileSize(selected.bytes)}</p></div>
-                  <input ref={replaceInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Replace the selected screenshot" className="sr-only" onChange={(event) => void replaceSelectedFile(event.currentTarget.files?.[0])} />
                   <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={() => replaceInputRef.current?.click()} disabled={!!busy}><Upload data-icon="inline-start" /> Replace</Button><Button variant="outline" className="flex-1" onClick={removeSelected} disabled={!!busy}><Trash2 data-icon="inline-start" /> Remove</Button></div>
                   <Field label="Image fit · This screen"><select className={selectClass} value={selected.fit} onChange={(event) => changeScreen({ fit: event.target.value as GalleryScreen["fit"] })}><option value="cover">Fill frame · crop edges</option><option value="contain">Fit whole image · add space</option></select></Field>
                   <p className={`rounded-[var(--radius-control)] border px-3 py-2 text-xs leading-relaxed ${currentCrop ? "border-warning/30 bg-warning/10 text-warning-foreground" : "border-border bg-muted/30 text-muted-foreground"}`}>{currentCrop ? "This screenshot may be cropped. Choose ‘Fit whole image’ or adjust the crop, and review the preview." : selected.fit === "contain" ? "The whole screenshot fits inside the frame. Extra space may appear around it." : "Review the preview to check which edges are visible."}</p>
@@ -889,7 +898,7 @@ export function AppStoreScreenshotsEditor() {
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-control)] backdrop-blur lg:hidden">
-      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={showInspector} disabled={!!busy || recoveryPending}>Edit design</Button> : <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 min-w-0 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
+      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={overviewOpen ? closeOverview : showInspector} disabled={!!busy || recoveryPending}>{overviewOpen ? "Back to editor" : "Edit design"}</Button> : <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 min-w-0 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
       </div>
 
       {presentation && selected && <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label="Screenshot set presentation">

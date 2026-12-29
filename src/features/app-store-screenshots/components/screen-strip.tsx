@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, FileImage, ImagePlus } from "lucide-react";
+import { ArrowLeft, ArrowRight, FileImage, ImagePlus, RefreshCw, Trash2 } from "lucide-react";
 import type { DragEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,8 @@ type ScreenStripProps = {
   totalBytes: number;
   busy: boolean;
   onAdd: () => void;
+  onReplace: () => void;
+  onRemove: () => void;
   onSelect: (id: string) => void;
   onMove: (id: string, position: number) => void;
   onDragStart: (event: DragEvent, id: string) => void;
@@ -18,11 +20,11 @@ type ScreenStripProps = {
   onDrop: (event: DragEvent, id: string) => void;
 };
 
-export function ScreenStrip({ screens, selectedId, imageUrls, totalBytes, busy, onAdd, onSelect, onMove, onDragStart, onDragEnd, onDrop }: ScreenStripProps) {
+export function ScreenStrip({ screens, selectedId, imageUrls, totalBytes, busy, onAdd, onReplace, onRemove, onSelect, onMove, onDragStart, onDragEnd, onDrop }: ScreenStripProps) {
   return <div className="border-t border-border">
     <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
       <div><CardTitle className="text-sm">Screens</CardTitle><CardDescription className="mt-1">Select or reorder your gallery.</CardDescription></div>
-      <Button variant="outline" size="sm" onClick={onAdd} disabled={screens.length >= MAX_SCREEN_COUNT || busy}><ImagePlus data-icon="inline-start" /> Add screens</Button>
+      <div className="flex items-center gap-1"><Button variant="ghost" size="icon" aria-label="Replace selected screen" title="Replace selected screen" onClick={onReplace} disabled={!selectedId || busy}><RefreshCw /></Button><Button variant="ghost" size="icon" aria-label="Remove selected screen" title="Remove selected screen" onClick={onRemove} disabled={!selectedId || busy}><Trash2 /></Button><Button variant="outline" size="sm" onClick={onAdd} disabled={screens.length >= MAX_SCREEN_COUNT || busy}><ImagePlus data-icon="inline-start" /> Add</Button></div>
     </CardHeader>
     <CardContent className="min-w-0 px-4 pb-4">
       <div className="flex gap-2 overflow-x-auto pb-2" role="list" aria-label="Screenshot gallery order">
