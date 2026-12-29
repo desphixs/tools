@@ -99,6 +99,9 @@ export function CollageEditor() {
   const futureRef = useRef<HistoryEntry[]>([]);
   const volatileAssetsRef = useRef(new Map<string, CollageAsset>());
   const fileImagesRef = useRef<HTMLInputElement>(null);
+  const fileCellImageRef = useRef<HTMLInputElement>(null);
+  const imageTargetRef = useRef<{ id: string; assetId: string | null } | null>(null);
+  const addingImagesRef = useRef(false);
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<Map<string, LoadedImage>>(new Map());
@@ -316,58 +319,64 @@ export function CollageEditor() {
     return asset;
   }, []);
 
-  const addImages = useCallback(async (files: FileList | File[], targetId?: string) => {
+  const addImages = useCallback(async (files: FileList | File[], target?: { id: string; assetId: string | null }, preferredEmptyId?: string) => {
     const incoming = Array.from(files);
-    const skippedFiles = incoming.some((file) => !/^image\/(png|jpeg|webp)$/i.test(file.type));
-    const selectedFiles = incoming.filter((file) => /^image\/(png|jpeg|webp)$/i.test(file.type)).slice(0, MAX_CELLS);
-    if (!selectedFiles.length) { if (incoming.length) setError("Use PNG, JPEG, or WebP images."); return; }
-    setError(skippedFiles ? "Some files were skipped. Use PNG, JPEG, or WebP images." : null);
-    setBusy("Adding images…");
+    if (!incoming.length) return;
+    if (addingImagesRef.current) { setError("Wait for the current photos to finish loading."); return; }
+    addingImagesRef.current = true;
+    setError(null);
+    setNotice(null);
+    setBusy("Adding images?");
     try {
+      const candidates = target ? incoming.slice(0, 1) : incoming.slice(0, MAX_CELLS);
+      const failures: string[] = [];
+      if (incoming.length > candidates.length) failures.push(`${incoming.length - candidates.length} file(s) skipped. ${target ? "Choose one image for a cell." : `A collage can contain up to ${MAX_CELLS} cells.`}`);
       const added: CollageAsset[] = [];
-      for (const file of selectedFiles) added.push(await saveAsset(file));
-      let current = compositionRef.current;
-      const targetIndex = targetId ? current.cells.findIndex((cell) => cell.id === targetId) : current.cells.findIndex((cell) => !cell.assetId);
-      const target = targetIndex >= 0 ? targetIndex : 0;
-      let slots = current.cells.map((cell) => cell.id);
-      const capacity = current.cells.length;
-      let required = 1 + added.reduce((count, _, i) => count + (i > 0 ? 1 : 0), 0);
-      const emptyExceptTarget = current.cells.reduce((count, cell, index) => count + (index !== target && !cell.assetId ? 1 : 0), 0);
-      if (added.length > emptyExceptTarget + 1) required = current.cells.length + added.length - emptyExceptTarget - 1;
-      if (required > capacity) {
-        if (required > MAX_CELLS) throw new Error(`A collage can contain up to ${MAX_CELLS} cells.`);
-        const columns = Math.min(6, Math.ceil(Math.sqrt(required)));
-        const rows = Math.ceil(required / columns);
-        const layout = { ...current.layout, type: "grid" as const, rows, columns };
-        const next = { ...current, layout };
-        current = { ...next, cells: createGridCells(next, rows, columns, current.cells) };
-        slots = current.cells.map((cell) => cell.id);
+      for (const file of candidates) {
+        try { added.push(await saveAsset(file)); }
+        catch (cause) { failures.push(cause instanceof Error ? cause.message : `${file.name}: could not open image.`); }
       }
-      const ordered = [slots[target] ?? slots[0], ...slots.filter((_, index) => index !== target && !compositionRef.current.cells[index]?.assetId)];
-      if (ordered.length < added.length) ordered.push(...slots.filter((id) => !ordered.includes(id)));
-      oneEdit((latest) => {
-        let next = current;
-        const byId = new Map(next.cells.map((cell) => [cell.id, cell]));
-        const assetsWithIds = added.map((asset) => asset.id);
-        assetsWithIds.forEach((id, index) => {
-          const cellId = ordered[index];
-          if (!cellId) return;
-          const cell = byId.get(cellId);
-          if (cell) byId.set(cellId, { ...cell, assetId: id, cropZoom: 1, cropX: 0, cropY: 0, fit: "cover" });
-        });
-        next = { ...next, cells: next.cells.map((cell) => byId.get(cell.id) ?? cell) };
-        // Keep concurrent edits that happened while the images were decoding.
-        if (latest !== compositionRef.current) next = { ...next, background: latest.background, canvas: latest.canvas };
-        return next;
-      });
-      const firstCellId = ordered[0];
-      if (firstCellId) setSelectedId(firstCellId);
-      setPanel("cell");
-      setAssetRevision((value) => value + 1);
-      if (selectedFiles.length < Array.from(files).filter((file) => file.type.startsWith("image/")).length) setNotice(`Added ${selectedFiles.length} images. A collage can contain up to ${MAX_CELLS} cells.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add these images."); }
-    finally { setBusy(null); }
-  }, [oneEdit, saveAsset]);
+      if (!added.length) { setError(failures.join(" ") || "No images could be added."); return; }
+
+      let current = compositionRef.current;
+      let slots: string[];
+      if (target) {
+        const cell = current.cells.find((item) => item.id === target.id);
+        if (!cell || cell.assetId !== target.assetId) {
+          setError("The selected cell changed while the image was loading. Select it and try again.");
+          return;
+        }
+        slots = [cell.id];
+      } else {
+        const empty = current.cells.filter((cell) => !cell.assetId);
+        slots = empty.map((cell) => cell.id);
+        if (preferredEmptyId && slots.includes(preferredEmptyId)) slots = [preferredEmptyId, ...slots.filter((id) => id !== preferredEmptyId)];
+        const missing = Math.min(added.length - slots.length, MAX_CELLS - current.cells.length);
+        if (missing > 0 && window.confirm(`There ${slots.length === 1 ? "is" : "are"} ${slots.length} empty cell(s). Add cells for more photos? This will rearrange the layout. You can undo it.`)) {
+          const required = current.cells.length + missing;
+          const columns = Math.min(6, Math.ceil(Math.sqrt(required)));
+          const rows = Math.ceil(required / columns);
+          const layout = { ...current.layout, type: "grid" as const, rows, columns };
+          const next = { ...current, layout };
+          current = { ...next, cells: createGridCells(next, rows, columns, current.cells) };
+          slots = [...slots, ...current.cells.filter((cell) => !compositionRef.current.cells.some((old) => old.id === cell.id)).map((cell) => cell.id)];
+        }
+      }
+      const count = Math.min(slots.length, added.length);
+      if (count < added.length) failures.push(`${added.length - count} image(s) could not be placed. Add empty cells and try again.`);
+      if (count > 0) {
+        const assignments = new Map(slots.slice(0, count).map((id, index) => [id, added[index].id]));
+        oneEdit(() => ({ ...current, cells: current.cells.map((cell) => assignments.has(cell.id) ? { ...cell, assetId: assignments.get(cell.id)!, cropZoom: 1, cropX: 0, cropY: 0, fit: "cover" } : cell) }));
+        setSelectedId(slots[0]);
+        setPanel("cell");
+        setAssetRevision((value) => value + 1);
+      }
+      if (failures.length) setError(failures.join(" "));
+    } finally {
+      addingImagesRef.current = false;
+      setBusy(null);
+    }
+  }, [oneEdit, saveAsset, setSelectedId]);
 
   useEffect(() => {
     const pasteImages = (event: ClipboardEvent) => {
@@ -375,11 +384,11 @@ export function CollageEditor() {
       const files = Array.from(event.clipboardData?.files ?? []);
       if (!files.length) return;
       event.preventDefault();
-      void addImages(files, selectedId ?? undefined);
+      void addImages(files);
     };
     window.addEventListener("paste", pasteImages);
     return () => window.removeEventListener("paste", pasteImages);
-  }, [addImages, selectedId]);
+  }, [addImages]);
 
   const addBackgroundImage = async (file?: File) => {
     if (!file) return;
@@ -544,7 +553,7 @@ export function CollageEditor() {
     event.preventDefault();
     const point = { x: ((event.clientX - event.currentTarget.getBoundingClientRect().left) / event.currentTarget.getBoundingClientRect().width) * compositionRef.current.canvas.width, y: ((event.clientY - event.currentTarget.getBoundingClientRect().top) / event.currentTarget.getBoundingClientRect().height) * compositionRef.current.canvas.height };
     const hit = [...compositionRef.current.cells].reverse().find((cell) => hitTestCell(cell, point.x, point.y).inside);
-    void addImages(event.dataTransfer.files, hit?.id ?? selectedId ?? undefined);
+    void addImages(event.dataTransfer.files, undefined, hit && !hit.assetId ? hit.id : undefined);
   };
 
   const addGridRow = () => {
@@ -625,7 +634,7 @@ export function CollageEditor() {
     <div className="space-y-6 p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Selected cell</h2><p className="mt-1 text-xs text-muted-foreground">{selectedCell ? `Cell ${selectedIndex + 1} of ${composition.cells.length}` : "Choose a cell on the canvas."}</p></div>{selectedCell && <div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label="Move cell backward" title="Move cell backward" disabled={selectedIndex <= 0} onClick={() => changeLayer(-1)}><ChevronDown /></Button><Button size="icon-sm" variant="ghost" aria-label="Move cell forward" title="Move cell forward" disabled={selectedIndex >= composition.cells.length - 1} onClick={() => changeLayer(1)}><ChevronUp /></Button></div>}</div>
       {!selectedCell ? <p className="rounded-[var(--radius-control)] bg-muted/60 p-3 text-xs text-muted-foreground">Click a cell to edit it, or add a new image to get started.</p> : <>
-        <div className="space-y-2"><Button variant="outline" className="w-full" onClick={() => fileImagesRef.current?.click()}><ImagePlus /> {selectedCell.assetId ? "Replace image" : "Add image to cell"}</Button>{selectedCell.assetId && <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => oneEdit((current) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, assetId: null } : cell) }))}><Trash2 /> Remove image</Button>}</div>
+        <div className="space-y-2"><Button variant="outline" className="w-full" onClick={() => { imageTargetRef.current = { id: selectedCell.id, assetId: selectedCell.assetId }; fileCellImageRef.current?.click(); }}><ImagePlus /> {selectedCell.assetId ? "Replace image" : "Add image to cell"}</Button>{selectedCell.assetId && <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => oneEdit((current) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, assetId: null } : cell) }))}><Trash2 /> Remove image</Button>}</div>
         <div className="grid grid-cols-2 gap-3"><Field label="Cell shape"><select value={selectedCell.shape} onChange={(event) => patchCell({ shape: event.target.value as CollageCell["shape"] })} className="h-10 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm"><option value="rectangle">Rectangle</option><option value="rounded">Rounded</option><option value="circle">Circle</option><option value="diamond">Diamond</option></select></Field><Field label="Image fit"><select value={selectedCell.fit} onChange={(event) => patchCell({ fit: event.target.value as CollageCell["fit"] })} className="h-10 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm"><option value="cover">Fill frame</option><option value="contain">Fit image</option></select></Field></div>
         {selectedCell.shape === "rounded" && <RangeField label="Corner radius" value={selectedCell.cornerRadius} min={0} max={Math.min(200, selectedCell.width / 2, selectedCell.height / 2)} format={(value) => `${Math.round(value)} px`} onChange={(cornerRadius) => patchCell({ cornerRadius })} onStart={beginEdit} onEnd={endEdit} />}
         {selectedCell.assetId && <><div className="flex items-center justify-between rounded-[var(--radius-control)] bg-muted/60 px-3 py-2.5"><div><span className="text-xs font-medium">Crop image</span><p className="mt-0.5 text-[11px] text-muted-foreground">Drag the image inside its cell</p></div><Button size="sm" variant={cropMode ? "secondary" : "outline"} onClick={() => setCropMode(!cropMode)}><Crop /> {cropMode ? "Done" : "Crop"}</Button></div>
@@ -676,7 +685,8 @@ export function CollageEditor() {
         </section>
       </div>
     </div>
-    <input ref={fileImagesRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only" onChange={(event) => { if (event.target.files) void addImages(event.target.files, selectedId ?? undefined); event.currentTarget.value = ""; }} />
+    <input ref={fileImagesRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only" onChange={(event) => { if (event.target.files) void addImages(event.target.files); event.currentTarget.value = ""; }} />
+    <input ref={fileCellImageRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const target = imageTargetRef.current; imageTargetRef.current = null; if (event.target.files && target) void addImages(event.target.files, target); event.currentTarget.value = ""; }} />
     <input ref={fileBackgroundRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { void addBackgroundImage(event.target.files?.[0]); event.currentTarget.value = ""; }} />
     <input ref={fileProjectRef} type="file" accept=".collage,application/json" className="sr-only" onChange={(event) => { void openProject(event.target.files?.[0]); event.currentTarget.value = ""; }} />
     {busy && <div role="status" className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-xs shadow-[var(--shadow-popover)]"><LoaderCircle className="size-4 animate-spin" />{busy}</div>}
