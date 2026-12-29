@@ -147,12 +147,11 @@ function safeFileBase(name: string) {
 }
 
 function FrameDurationInput({ value, label, disabled, onChange }: { value: number; label: string; disabled: boolean; onChange: (value: number) => void }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-  return <Input aria-label={label} type="number" min={MIN_FRAME_DURATION} max={MAX_FRAME_DURATION} step={10} value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => {
+  const [draft, setDraft] = useState<string | null>(null);
+  return <Input aria-label={label} type="number" min={MIN_FRAME_DURATION} max={MAX_FRAME_DURATION} step={10} value={draft ?? String(value)} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => {
     const parsed = Number(draft);
-    const next = draft.trim() && Number.isFinite(parsed) ? Math.round(Math.max(MIN_FRAME_DURATION, Math.min(MAX_FRAME_DURATION, parsed)) / 10) * 10 : value;
-    setDraft(String(next));
+    const next = draft !== null && draft.trim() && Number.isFinite(parsed) ? Math.round(Math.max(MIN_FRAME_DURATION, Math.min(MAX_FRAME_DURATION, parsed)) / 10) * 10 : value;
+    setDraft(null);
     onChange(next);
   }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className="h-9 w-24" />;
 }

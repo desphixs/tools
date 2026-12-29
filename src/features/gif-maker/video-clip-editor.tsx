@@ -26,10 +26,9 @@ type Props = {
 };
 
 function TimeInput({ label, value, min, max, disabled, onChange }: { label: string; value: number; min: number; max: number; disabled: boolean; onChange: (value: number) => void }) {
-  const [draft, setDraft] = useState(value.toFixed(2));
-  useEffect(() => setDraft(value.toFixed(2)), [value]);
+  const [draft, setDraft] = useState<string | null>(null);
   return <label className="block space-y-1 text-xs font-medium">{label}
-    <Input type="number" min={min} max={max} step={0.05} value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => { const next = Number(draft); if (draft.trim() && Number.isFinite(next)) onChange(Math.max(min, Math.min(max, next))); else setDraft(value.toFixed(2)); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+    <Input type="number" min={min} max={max} step={0.05} value={draft ?? value.toFixed(2)} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => { const next = Number(draft); if (draft !== null && draft.trim() && Number.isFinite(next)) onChange(Math.max(min, Math.min(max, next))); setDraft(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
   </label>;
 }
 
@@ -39,8 +38,6 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
   const [time, setTime] = useState(start);
   const [playing, setPlaying] = useState(false);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
-  const rangeRef = useRef({ start, end });
-  rangeRef.current = { start, end };
 
   const seek = useCallback((next: number) => {
     const value = Math.max(0, Math.min(duration, next));
@@ -50,15 +47,8 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
   }, [duration, onTimeChange]);
 
   useEffect(() => {
-    setTime(start);
-    onTimeChange(start);
-    if (videoRef.current) videoRef.current.currentTime = start;
-  }, [url]); // A new source starts at its selected beginning.
-
-  useEffect(() => {
     const controller = new AbortController();
     let source: HTMLVideoElement | null = null;
-    setThumbnails([]);
     void (async () => {
       try {
         source = await loadExportVideo(url, controller.signal);
@@ -95,8 +85,7 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
     const tick = (now: number) => {
       const video = videoRef.current;
       if (!video) return;
-      const range = rangeRef.current;
-      if (video.currentTime >= range.end || video.currentTime < range.start) video.currentTime = range.start;
+      if (video.currentTime >= end || video.currentTime < start) video.currentTime = start;
       if (now - lastUpdate >= 100) {
         setTime(video.currentTime);
         onTimeChange(video.currentTime);
@@ -106,7 +95,7 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, onTimeChange]);
+  }, [playing, onTimeChange, start, end]);
 
   const timeAtPointer = (clientX: number) => {
     const rect = timelineRef.current?.getBoundingClientRect();
@@ -134,7 +123,7 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
   return <div className="space-y-4">
     <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
       <div className="relative mx-auto flex max-w-3xl overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
-        <video ref={videoRef} key={url} src={url} muted playsInline preload="auto" aria-label="Selected clip preview" className="h-full w-full" style={{ objectFit: settings.aspect === "original" ? "contain" : settings.fit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { if (videoRef.current) { videoRef.current.currentTime = rangeRef.current.start; void videoRef.current.play().catch(() => setPlaying(false)); } }} onTimeUpdate={(event) => { if (!playing) { setTime(event.currentTarget.currentTime); onTimeChange(event.currentTarget.currentTime); } }} />
+        <video ref={videoRef} key={url} src={url} muted playsInline preload="auto" aria-label="Selected clip preview" className="h-full w-full" style={{ objectFit: settings.aspect === "original" ? "contain" : settings.fit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }} onLoadedMetadata={(event) => { event.currentTarget.currentTime = start; }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { if (videoRef.current) { videoRef.current.currentTime = start; void videoRef.current.play().catch(() => setPlaying(false)); } }} onTimeUpdate={(event) => { if (!playing) { setTime(event.currentTarget.currentTime); onTimeChange(event.currentTarget.currentTime); } }} />
         <TextOverlayPreview overlay={overlay} dimensions={dimensions} timeMs={Math.max(0, time - start) * 1000} disabled={disabled} onMove={onMoveOverlay} />
       </div>
     </div>

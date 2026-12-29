@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import type { TextOverlay } from "./text-overlay";
 
 function SecondsInput({ label, value, max, disabled, onChange }: { label: string; value: number; max: number; disabled: boolean; onChange: (value: number) => void }) {
-  const [draft, setDraft] = useState(value.toFixed(2));
-  useEffect(() => setDraft(value.toFixed(2)), [value]);
-  return <label className="block space-y-1 text-xs font-medium">{label}<Input type="number" min={0} max={max} step={0.05} value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => { const parsed = Number(draft); const next = draft.trim() && Number.isFinite(parsed) ? Math.max(0, Math.min(max, parsed)) : value; setDraft(next.toFixed(2)); onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>;
+  const [draft, setDraft] = useState<string | null>(null);
+  return <label className="block space-y-1 text-xs font-medium">{label}<Input type="number" min={0} max={max} step={0.05} value={draft ?? value.toFixed(2)} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => { const parsed = Number(draft); const next = draft !== null && draft.trim() && Number.isFinite(parsed) ? Math.max(0, Math.min(max, parsed)) : value; setDraft(null); onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>;
 }
 
 export function TextOverlayControls({ value, duration, disabled, onChange }: { value: TextOverlay; duration: number; disabled: boolean; onChange: (change: Partial<TextOverlay>) => void }) {

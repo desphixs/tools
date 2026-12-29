@@ -25,6 +25,7 @@ type Props = {
 export function ImageSequencePreview({ frames, selected, onSelect, dimensions, settings, stageStyle, disabled, overlay, onMoveOverlay }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [playing, setPlaying] = useState(false);
+  if ((disabled || frames.length < 2) && playing) setPlaying(false);
   const frame = frames[selected] ?? frames[0];
 
   useEffect(() => {
@@ -41,10 +42,6 @@ export function ImageSequencePreview({ frames, selected, onSelect, dimensions, s
     }, frame.duration);
     return () => window.clearTimeout(timer);
   }, [playing, disabled, frame, frames.length, selected, onSelect, settings.loop]);
-
-  useEffect(() => {
-    if (disabled || frames.length < 2) setPlaying(false);
-  }, [disabled, frames.length]);
 
   return <div className="space-y-3">
     <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">

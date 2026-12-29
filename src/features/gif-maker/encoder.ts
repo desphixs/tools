@@ -23,10 +23,12 @@ export function createGifEncoderSession(options: {
     let frameReject: ((error: Error) => void) | null = null;
     let finishResolve: ((blob: Blob) => void) | null = null;
     let finishReject: ((error: Error) => void) | null = null;
+    const startupTimer = window.setTimeout(() => fail(new Error("The GIF encoder took too long to start. Try again or reload this page.")), 30_000);
 
     const terminate = () => {
       if (closed) return;
       closed = true;
+      window.clearTimeout(startupTimer);
       options.signal.removeEventListener("abort", onAbort);
       worker.terminate();
     };
@@ -47,6 +49,7 @@ export function createGifEncoderSession(options: {
     worker.onmessage = (event: MessageEvent<EncoderResponse>) => {
       const message = event.data;
       if (message.type === "ready") {
+        window.clearTimeout(startupTimer);
         ready = true;
         resolve({
           addFrame: (pixels, delay) => new Promise<void>((frameResolvePromise, frameRejectPromise) => {
