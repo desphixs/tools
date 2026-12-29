@@ -8,7 +8,7 @@ import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { GalleryCanvas } from "./components/gallery-canvas";
 import { LayoutPicker } from "./components/layout-picker";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, Eye, FileImage, FolderOpen,
+  ArrowLeft, ArrowRight, ChevronDown, Download, Eye, FileImage, FolderOpen,
   ImagePlus, LoaderCircle, Redo2, RotateCcw, Trash2, Undo2, Upload, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
@@ -95,6 +95,7 @@ export function AppStoreScreenshotsEditor() {
   const [renderedElements, setRenderedElements] = useState<RenderedElement[]>([]);
   const [unsafeElements, setUnsafeElements] = useState<GalleryElement[]>([]);
   const [tab, setTab] = useState<EditorTab>("design");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [recoveryPending, setRecoveryPending] = useState(false);
   const [sampleMode, setSampleMode] = useState(false);
@@ -115,6 +116,7 @@ export function AppStoreScreenshotsEditor() {
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const backgroundInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
   const draggedId = useRef<string | null>(null);
   const transformStartProject = useRef<GalleryProject | null>(null);
   const assetUrls = useRef(new Set<string>());
@@ -350,7 +352,11 @@ export function AppStoreScreenshotsEditor() {
   };
 
   const selectScreen = (id: string) => { setSelectedId(id); setSelectedElement(null); if (tab === "object") setTab("design"); };
-  const selectElement = (element: GalleryElement) => { setSelectedElement(element); setTab("object"); };
+  const selectElement = (element: GalleryElement) => { setSelectedElement(element); setTab("object"); setInspectorOpen(true); };
+  const showInspector = () => {
+    setInspectorOpen(true);
+    window.requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ block: "start" }));
+  };
   const editElement = (element: GalleryElement) => {
     selectElement(element);
     if (element === "headline" || element === "subtitle") {
@@ -631,15 +637,15 @@ export function AppStoreScreenshotsEditor() {
       <input ref={backgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose a background image" className="sr-only" onChange={(event) => void addBackgroundFile(event.currentTarget.files?.[0])} />
       <input ref={projectInputRef} type="file" accept=".appshots,application/json" aria-label="Open an App Store Screenshots project" className="sr-only" onChange={(event) => void importProject(event.currentTarget.files?.[0])} />
       <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose one or more app screenshots" multiple className="sr-only" onChange={handleFileChange} />
-      <main className="mx-auto max-w-[1600px] px-4 pb-28 pt-6 sm:px-6 lg:px-8 lg:pb-10">
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+      <main className="mx-auto w-full max-w-[1600px] min-w-0 px-4 pb-28 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pb-10">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Link href="/" aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link>
               <ToolBrandMark className="h-7" />
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">App Store Screenshots</h1>
+              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">App Store Screenshots</h1>
             </div>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Build a complete, ordered product-page gallery from your real app screens.</p>
+            <p className="mt-1.5 text-sm text-muted-foreground">Create a cohesive gallery from your app screenshots.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={undo} disabled={!undoStack.current.length || !!busy} aria-label="Undo"><Undo2 data-icon="inline-start" /> Undo</Button>
@@ -663,27 +669,27 @@ export function AppStoreScreenshotsEditor() {
         {error && <div className="mb-4 rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">{error}</div>}
         {notice && !error && !recoveryPending && <div className="mb-4 rounded-[var(--radius-control)] border border-border bg-muted/35 px-4 py-3 text-sm text-muted-foreground" role="status">{notice}</div>}
         {!ready && <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin" /> Restoring your local project…</div>}
-        {busy && <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin" /> {busy}</div>}
+        {busy && <div className="mb-4 rounded-[var(--radius-control)] border border-border bg-card px-4 py-3 text-sm text-muted-foreground" role="status"><div className="flex items-center gap-2"><LoaderCircle className="size-4 animate-spin" /> {busy}{progress > 0 && <span>{progress}%</span>}</div>{progress > 0 && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} /></div>}</div>}
 
         <details className="mb-4">
           <summary className="cursor-pointer rounded-[var(--radius-control)] border border-border bg-card px-3 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring">
             Output settings · {project.family === "iphone" ? "iPhone" : "iPad"} · {output.width} × {output.height} · {project.orientation}
           </summary>
           <Card className="mt-2">
-            <CardContent className="space-y-3 p-3">
+            <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4 xl:items-end">
               <Field label="Project name"><Input aria-label="Project name" maxLength={80} value={project.name} onChange={(event) => commit((current) => ({ ...current, name: event.target.value || "Untitled set" }))} /></Field>
               <Field label="Platform"><select className={selectClass} value={project.family} onChange={(event) => selectSpec(event.target.value === "ipad" ? "ipad-13-2064" : "iphone-63-1179")}><option value="iphone">Apple App Store · iPhone</option><option value="ipad">Apple App Store · iPad</option></select></Field>
               <Field label="Display size"><select className={selectClass} value={project.specId} onChange={(event) => selectSpec(event.target.value)}>{getSpecOptions(project.family).map((spec) => <option key={spec.id} value={spec.id}>{spec.display} · {spec.width} × {spec.height}{getRequirementForSpec(spec.id)?.status === "upcoming" ? " · upcoming requirement" : getRequirementForSpec(spec.id) ? " · required set option" : " · alternate"}</option>)}</select></Field>
               <Field label="Orientation"><div className="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-border bg-muted/40 p-1">{(["portrait", "landscape"] as const).map((orientation) => <button key={orientation} type="button" aria-pressed={project.orientation === orientation} onClick={() => commit((current) => ({ ...current, orientation }))} className={`h-9 rounded-[var(--radius-control)] px-3 text-sm capitalize focus-visible:outline-2 focus-visible:outline-ring ${project.orientation === orientation ? "bg-background text-foreground shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>{orientation}</button>)}</div></Field>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">{activeRequirement ? activeRequirement.note : "Alternate supported size. App Store Connect may scale down a higher required resolution when app UI is consistent."}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2 xl:col-span-4">{activeRequirement ? activeRequirement.note : "Alternate supported size. App Store Connect may scale down a higher required resolution when app UI is consistent."}</p>
             </CardContent>
           </Card>
         </details>
 
         {recoveryPending && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[var(--radius-control)] border border-amber-500/30 bg-amber-500/10 p-4 text-sm" role="alert"><p className="flex-1 min-w-[200px]">{notice}</p><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()}>Open backup</Button><Button size="sm" onClick={() => { setRecoveryPending(false); setNotice("Continuing with the recovered screens. Add any missing images again."); }}>Continue with recovered screens</Button></div>}
-        <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:hidden">
           <span className="text-xs text-muted-foreground" aria-live="polite">{sampleMode ? "Sample · not saved" : !ready ? "Restoring local project…" : recoveryPending ? "Recovery paused" : saved === "saving" ? "Saving…" : saved === "saved" ? "Saved locally" : "Session only"}</span>
-          <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open</Button><Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save project</Button></div>
+          <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open backup</Button><Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save backup</Button></div>
         </div>
 
         <div className="mb-4 hidden flex-wrap items-center justify-between gap-2 lg:flex">
@@ -693,23 +699,24 @@ export function AppStoreScreenshotsEditor() {
             <span aria-live="polite">{sampleMode ? "Sample · not saved" : recoveryPending ? "Recovery paused" : ready ? saved === "saving" ? "Saving locally…" : saved === "saved" ? "Saved locally" : "Session only" : "Loading local project…"}</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open project</Button>
-            <Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save project</Button>
+            <Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open backup</Button>
+            <Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save backup</Button>
+            <Button size="sm" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}><Download data-icon="inline-start" /> Download set</Button>
           </div>
         </div>
 
-        <div className={`${!ready || !project.screens.length || recoveryPending ? "hidden" : "grid"} items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px]`}>
-          <div className="min-w-0 space-y-4">
-            <Card>
+        <div className={`${!ready || !project.screens.length || recoveryPending ? "hidden" : "grid"} min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]`}>
+          <div className="min-w-0">
+            <Card className="overflow-hidden">
               <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/70 pb-3">
-                <div className="min-w-0"><CardTitle>{selected ? `Screen ${selectedIndex + 1}` : "Gallery preview"}</CardTitle><CardDescription className="mt-1">{selected ? `${selected.name} · ${selected.width} × ${selected.height}` : "Add screenshots to see your gallery take shape."}</CardDescription></div>
+                <div className="min-w-0"><CardTitle>{selected ? `Screen ${selectedIndex + 1} of ${project.screens.length}` : "Gallery preview"}</CardTitle><CardDescription className="mt-1 truncate" title={selected?.name}>{selected ? selected.name : "Add screenshots to see your gallery."}</CardDescription></div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <Button variant="outline" size="sm" onClick={() => openPresentation()} disabled={!project.screens.length || !!busy}><Eye data-icon="inline-start" /> Present</Button>
+                  <Button variant="outline" size="sm" onClick={() => openPresentation()} disabled={!project.screens.length || !!busy}><Eye data-icon="inline-start" /> Preview set</Button>
                   {selected && <Button variant="ghost" size="icon" aria-label="Remove selected screen" onClick={removeSelected} disabled={!!busy}><Trash2 /></Button>}
                 </div>
               </CardHeader>
               <CardContent className="p-3 sm:p-5">
-                <div className="relative flex min-h-[340px] items-center justify-center overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/35 p-3 sm:min-h-[520px] sm:p-6">
+                <div className="relative flex min-h-[280px] items-center justify-center overflow-hidden rounded-[var(--radius-control)] bg-workspace p-4 sm:min-h-[420px] lg:min-h-[520px] lg:p-6">
                   {ready ? <GalleryCanvas project={project} screen={selected} sourceUrl={selectedAsset?.url} backgroundUrl={project.style.backgroundAssetId ? assets[project.style.backgroundAssetId]?.url : undefined} showSafeArea={showSafeArea} interactive onOverflow={setOverflow} onUnsafeElements={setUnsafeElements} onElements={setRenderedElements} selectedElement={selectedElement} onSelectElement={selectElement} onTransformStart={startElementTransform} onTransform={previewElementTransform} onTransformEnd={finishElementTransform} onEditElement={editElement} /> : <div className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" /> Restoring local project…</div>}
                   {ready && !selected && <div className="absolute flex max-w-xs flex-col items-center gap-3 px-6 text-center">
                     <span className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"><ImagePlus className="size-6" /></span>
@@ -719,15 +726,13 @@ export function AppStoreScreenshotsEditor() {
                   </div>}
                 </div>
                 {selected && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>{project.layout === "device-frame" ? "Device-frame preview" : project.layout === "caption-led" ? "Caption-led preview" : "Full-bleed preview"} · {project.format.toUpperCase()} · {output.width} × {output.height}</span>
-                  <span>{selectedIndex + 1} of {project.screens.length}</span>
+                  <span>{project.format.toUpperCase()} · {output.width} × {output.height}</span>
+                  {selectedElement && <button type="button" onClick={showInspector} className="rounded text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:hidden">Edit {selectedElementName.toLowerCase()}</button>}
                 </div>}
               </CardContent>
-            </Card>
-
-            <Card>
+              <div className="border-t border-border">
               <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
-                <div><CardTitle>Gallery order</CardTitle><CardDescription className="mt-1">Drag a screen or use the move controls.</CardDescription></div>
+                <div><CardTitle className="text-sm">Screens</CardTitle><CardDescription className="mt-1">Select or reorder your gallery.</CardDescription></div>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={project.screens.length >= MAX_SCREEN_COUNT || !!busy}><ImagePlus data-icon="inline-start" /> Add screens</Button>
                 </div>
@@ -745,8 +750,8 @@ export function AppStoreScreenshotsEditor() {
                         <span className="mt-1 block truncate text-left text-[11px] font-medium">{String(index + 1).padStart(2, "0")} · {screen.name}</span>
                       </button>
                       <div className="mt-1 flex justify-between gap-1">
-                        <Button size="icon-sm" variant="ghost" aria-label={`Move screen ${index + 1} up`} disabled={index === 0 || !!busy} onClick={() => moveScreen(screen.id, index - 1)}><ArrowUp /></Button>
-                        <Button size="icon-sm" variant="ghost" aria-label={`Move screen ${index + 1} down`} disabled={index === project.screens.length - 1 || !!busy} onClick={() => moveScreen(screen.id, index + 1)}><ArrowDown /></Button>
+                        <Button size="icon-sm" variant="ghost" className="min-h-10 min-w-10" aria-label={`Move screen ${index + 1} earlier`} disabled={index === 0 || !!busy} onClick={() => moveScreen(screen.id, index - 1)}><ArrowLeft /></Button>
+                        <Button size="icon-sm" variant="ghost" className="min-h-10 min-w-10" aria-label={`Move screen ${index + 1} later`} disabled={index === project.screens.length - 1 || !!busy} onClick={() => moveScreen(screen.id, index + 1)}><ArrowRight /></Button>
                       </div>
                       <label className="sr-only">Move {screen.name} to position</label>
                       <select aria-label={`Move screen ${index + 1} to position`} value={index} onChange={(event) => moveScreen(screen.id, Number(event.target.value))} className="sr-only">
@@ -755,23 +760,25 @@ export function AppStoreScreenshotsEditor() {
                     </div>;
                   })}
                 </div> : <button type="button" onClick={() => fileInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} className="flex min-h-24 w-full flex-col items-center justify-center gap-2 rounded-[var(--radius-control)] border border-dashed border-border text-sm text-muted-foreground hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><Upload className="size-5" />Choose, paste, or drop screenshots</button>}
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground"><span>Alt + ↑ / ↓ moves the selected screen. Touch users can use the arrows.</span><span>{formatFileSize(totalBytes)} of 80 MB source images</span></div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>Use the arrows or Alt + ↑ / ↓ to reorder.</span><span>{formatFileSize(totalBytes)} of 80 MB</span></div>
                 <p aria-live="polite" className="sr-only">{notice ?? ""}</p>
               </CardContent>
+              </div>
             </Card>
           </div>
 
-          <aside className="space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
+          <aside ref={inspectorRef} id="screenshot-inspector" className="min-w-0 scroll-mt-4 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
             <Card>
-              <CardHeader className="pb-3"><CardTitle>Screen design</CardTitle><CardDescription>Keep the same visual system across your set.</CardDescription></CardHeader>
-              <CardContent className="space-y-4">
-                <div className={`grid ${selectedElement ? "grid-cols-3" : "grid-cols-2"} gap-1 rounded-[var(--radius-control)] bg-muted p-1`} role="tablist" aria-label="Design settings">
-                  <button role="tab" aria-selected={tab === "design"} onClick={() => setTab("design")} className={`h-8 rounded-[var(--radius-control)] text-sm focus-visible:outline-2 focus-visible:outline-ring ${tab === "design" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground"}`}>Gallery style</button>
-                  <button role="tab" aria-selected={tab === "screenshot"} onClick={() => setTab("screenshot")} disabled={!selected} className={`h-8 rounded-[var(--radius-control)] text-sm focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 ${tab === "screenshot" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground"}`}>Selected screen</button>
-                  {selectedElement && <button role="tab" aria-selected={tab === "object"} onClick={() => setTab("object")} className={`h-8 rounded-[var(--radius-control)] text-sm focus-visible:outline-2 focus-visible:outline-ring ${tab === "object" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground"}`}>Selected object</button>}
+              <CardHeader className="hidden pb-3 lg:block"><CardTitle>Design</CardTitle><CardDescription>Edit the gallery or selected screen.</CardDescription></CardHeader>
+              <button type="button" aria-expanded={inspectorOpen} aria-controls="screenshot-inspector-content" onClick={() => setInspectorOpen((open) => !open)} className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring lg:hidden"><span>Design controls{selectedElement ? ` · ${selectedElementName}` : ""}</span><ChevronDown aria-hidden="true" className={`size-4 shrink-0 transition-transform ${inspectorOpen ? "rotate-180" : ""}`} /></button>
+              <CardContent id="screenshot-inspector-content" className={`${inspectorOpen ? "block" : "hidden"} space-y-4 lg:block`}>
+                <div className={`grid ${selectedElement ? "grid-cols-3" : "grid-cols-2"} gap-1 rounded-[var(--radius-control)] bg-muted p-1`} role="group" aria-label="Design settings">
+                  <button type="button" aria-pressed={tab === "design"} onClick={() => setTab("design")} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:text-sm ${tab === "design" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Gallery style</button>
+                  <button type="button" aria-pressed={tab === "screenshot"} onClick={() => setTab("screenshot")} disabled={!selected} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:text-sm ${tab === "screenshot" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Selected screen</button>
+                  {selectedElement && <button type="button" aria-pressed={tab === "object"} onClick={() => setTab("object")} className={`min-h-10 rounded-[var(--radius-control)] px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:text-sm ${tab === "object" ? "bg-background shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>Selected object</button>}
                 </div>
 
-                {tab === "design" ? <div className="space-y-4" role="tabpanel">
+                {tab === "design" ? <div className="space-y-4">
                   <LayoutPicker value={project.layout} disabled={!!busy} onChange={(layout) => { setSelectedElement(null); setTab("design"); commit((current) => ({ ...current, layout })); }} />
                   <Field label="Headline"><Input maxLength={120} value={project.style.title} onChange={(event) => changeStyle({ title: event.target.value })} /></Field>
                   <Field label="Subtitle"><Input maxLength={200} value={project.style.subtitle} onChange={(event) => changeStyle({ subtitle: event.target.value })} /></Field>
@@ -805,7 +812,7 @@ export function AppStoreScreenshotsEditor() {
                     <Field label="Headline"><Input maxLength={120} placeholder={project.style.title} value={selected.overrides.title ?? ""} onChange={(event) => changeSelectedOverride("title", event.target.value)} /></Field>
                     <button type="button" onClick={() => changeSelectedOverride("title", undefined)} className="mt-1 text-[11px] text-primary hover:underline">Use gallery headline</button>
                   </div>}
-                </div> : tab === "object" && selected && selectedElement && currentElementTransform ? <div className="space-y-4" role="tabpanel">
+                </div> : tab === "object" && selected && selectedElement && currentElementTransform ? <div className="space-y-4">
                   <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3">
                     <p className="text-sm font-medium">{selectedElementName}</p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Drag the object to move it. Use the corner node to resize and the top node to rotate. These controls work the same way.</p>
@@ -832,7 +839,7 @@ export function AppStoreScreenshotsEditor() {
                     changeSelectedOverride(selectedElement === "headline" ? "title" : "subtitle", undefined);
                     changeSelectedOverride("textColor", undefined);
                   }} className="text-xs text-primary hover:underline">Use gallery text and color</button>}
-                </div> : selected ? <div className="space-y-4" role="tabpanel">
+                </div> : selected ? <div className="space-y-4">
                   <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3"><p className="truncate text-sm font-medium">{selected.name}</p><p className="mt-1 text-xs text-muted-foreground">{selected.width} × {selected.height} · {formatFileSize(selected.bytes)}</p></div>
                   <input ref={replaceInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Replace the selected screenshot" className="sr-only" onChange={(event) => void replaceSelectedFile(event.currentTarget.files?.[0])} />
                   <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={() => replaceInputRef.current?.click()} disabled={!!busy}><Upload data-icon="inline-start" /> Replace</Button><Button variant="outline" className="flex-1" onClick={removeSelected} disabled={!!busy}><Trash2 data-icon="inline-start" /> Remove</Button></div>
@@ -854,8 +861,7 @@ export function AppStoreScreenshotsEditor() {
                   <Field label="File format"><select className={selectClass} value={project.format} onChange={(event) => commit((current) => ({ ...current, format: event.target.value as ExportFormat }))}><option value="png">PNG</option><option value="jpeg">JPEG</option></select></Field>
                   {project.format === "jpeg" && <Field label="JPEG quality" hint={`${Math.round(project.quality * 100)}%`}><input aria-label="JPEG quality" type="range" min={0.6} max={1} step={0.01} value={project.quality} onChange={(event) => commit((current) => ({ ...current, quality: Number(event.target.value) }))} className="h-5 w-full accent-primary" /></Field>}
                   <p className="text-[11px] leading-relaxed text-muted-foreground">Apple accepts opaque PNG and JPEG screenshots. Exports use the exact catalog dimensions; this tool cannot guarantee App Store approval.</p>
-                  <div className="grid grid-cols-2 gap-2"><Button variant="outline" onClick={() => void exportOne()} disabled={!selected || !!busy}><Download data-icon="inline-start" /> Current</Button><Button onClick={() => void exportSet()} disabled={!project.screens.length || !!busy}><Download data-icon="inline-start" /> Download set</Button></div>
-                  {busy && <div className="space-y-2 rounded-[var(--radius-control)] border border-border bg-muted/30 p-3" role="status" aria-live="polite"><div className="flex items-center gap-2 text-xs font-medium"><LoaderCircle className="size-4 animate-spin" />{busy}</div><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div></div>}
+                  <Button variant="outline" className="w-full" onClick={() => void exportOne()} disabled={!selected || !!busy}><Download data-icon="inline-start" /> Download current screen</Button>
                 </div>
               </CardContent>
             </Card>
@@ -880,7 +886,7 @@ export function AppStoreScreenshotsEditor() {
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-control)] backdrop-blur lg:hidden">
-      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 flex-1" onClick={() => openPresentation()} disabled={!!busy || recoveryPending}><Eye data-icon="inline-start" /> Preview set</Button> : <Button variant="outline" className="min-h-11 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
+      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={showInspector} disabled={!!busy || recoveryPending}>Edit design</Button> : <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 min-w-0 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
       </div>
 
       {presentation && selected && <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label="Screenshot set presentation">
