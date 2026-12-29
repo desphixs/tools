@@ -50,6 +50,8 @@ Specifications reviewed on 2026-12-29: [Pinterest standard image ads](https://he
 
 ## 4. Cleaner, more intuitive interface
 
+**Implementation status:** the social editor prioritizes size selection and active editing, groups presets and advanced options, exposes save and export blockers, and provides mobile section navigation. Mockup browsing keeps common filters visible, groups additional filters, labels the selected scene, and protects navigation away from undownloaded work. Crop controls retain keyboard and numeric alternatives. The existing optional screen lighting can be adjusted or reset. Template-specific reflections remain deferred until screen geometry has been visually verified in section 5; no unverified reflection assets have been introduced. Keyboard, touch, contrast, responsive layout, and end-to-end reviews have not been run at the user's request.
+
 - [ ] Review both tools as a single journey. Establish a consistent hierarchy: source and placement selection, large preview, essential editing controls, then export. Group advanced controls progressively and reduce redundant explanatory text.
 - [ ] Refine spacing, typography, card density, labels, visual states, and alignment using the project's shared semantic tokens and components. Support light and dark themes and avoid decorative effects that distract from the work.
 - [ ] Make current selection, crop mode, unsaved changes, loading, errors, and completed exports immediately clear. Use concise labels and actionable error messages.

@@ -957,8 +957,8 @@ export function DeviceMockupsEditor() {
             </>}
 
             {asset && <details className="border-t border-border pt-5">
-              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Screen lighting</summary>
-              <div className="mt-4 space-y-4"><p className="text-xs text-muted-foreground">Adjust the screen to suit the scene.</p>
+              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Screen lighting · optional</summary>
+              <div className="mt-4 space-y-4"><p className="text-xs text-muted-foreground">Adjust subtly to suit the scene while keeping screen content readable.</p>
               <RangeSetting id="mockup-reflection" label="Reflection" value={composition.reflection ?? 0} min={0} max={1} step={0.01} display={`${Math.round((composition.reflection ?? 0) * 100)}%`} onChange={(value) => updateComposition({ reflection: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
               <RangeSetting id="mockup-brightness" label="Brightness" value={composition.brightness ?? 0} min={-1} max={1} step={0.01} display={`${Math.round((composition.brightness ?? 0) * 100)}%`} onChange={(value) => updateComposition({ brightness: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
               <RangeSetting id="mockup-color-blend" label="Warmth" value={composition.colorBlend ?? 0} min={0} max={1} step={0.01} display={`${Math.round((composition.colorBlend ?? 0) * 100)}%`} onChange={(value) => updateComposition({ colorBlend: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />

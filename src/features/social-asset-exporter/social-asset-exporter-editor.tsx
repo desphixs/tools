@@ -73,7 +73,7 @@ function PlacementCard({ placement, selected, active, onToggle, onOpen, source, 
   const sizeLabel = actualSize === undefined ? estimate === null ? "Add source for size estimate" : `~${formatBytes(estimate)} estimate` : formatBytes(actualSize);
   return <div className={`rounded-[var(--radius-control)] border p-2.5 transition-colors ${active ? "border-primary/70 bg-primary/5 ring-1 ring-primary/20" : "border-border bg-background hover:bg-muted/40"}`}>
     <div className="flex items-start gap-2">
-      <input aria-label={`Include ${placement.platform} ${placement.name}`} type="checkbox" checked={selected} onChange={onToggle} className="mt-1 size-4 shrink-0 accent-primary" />
+      <label className="-ml-2 -mt-2 flex size-10 shrink-0 items-center justify-center"><input aria-label={`Include ${placement.platform} ${placement.name}`} type="checkbox" checked={selected} onChange={onToggle} className="size-4 accent-primary" /></label>
       <button type="button" onClick={onOpen} disabled={!selected} aria-current={active ? "true" : undefined} className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60">
         <span className="flex items-center justify-between gap-2"><span className="truncate text-[11px] font-medium text-muted-foreground">{placement.platform}</span>{active && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">Editing</span>}</span>
         <span className="mt-0.5 block truncate text-xs font-semibold">{placement.name}</span>
@@ -168,6 +168,7 @@ export function SocialAssetExporterEditor() {
   const recommendedCropLoss = sourceAsset ? getCropLoss(sourceAsset.width, sourceAsset.height, active.width, active.height) : null;
 
   const applySnapshot = useCallback((snapshot: EditorSnapshot) => {
+    saveRevision.current += 1;
     setSaveState("pending");
     stateRef.current = snapshot;
     setComposition(snapshot.composition);
@@ -260,7 +261,7 @@ export function SocialAssetExporterEditor() {
 
   useEffect(() => {
     if (!storageReady) return;
-    const revision = ++saveRevision.current;
+    const revision = saveRevision.current;
     const timer = window.setTimeout(() => {
       const draft = { key: "active" as const, composition, assets, updatedAt: Date.now() };
       saveQueue.current = saveQueue.current.catch(() => undefined).then(() => socialAssetStorage.saveDraft(draft)).then(() => {
@@ -594,10 +595,10 @@ export function SocialAssetExporterEditor() {
     </section>
   </aside>;
 
-  const targetChecker = <div className="flex flex-wrap gap-2" role="group" aria-label="Output variants">
+  const targetChecker = <div className="flex max-w-full gap-2 overflow-x-auto py-1" role="group" aria-label="Output variants" tabIndex={0}>
     {selectedIds.map((id) => {
       const item = PLACEMENT_BY_ID[id];
-      return <button key={id} type="button" aria-label={`${item.platform} ${item.name}, ${item.width} by ${item.height} pixels`} aria-pressed={activePlacement === id} onClick={() => setActivePlacement(id)} className={`flex min-h-11 min-w-20 flex-col items-center justify-center rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${activePlacement === id ? "border-primary bg-accent text-accent-foreground" : "border-border bg-card text-muted-foreground hover:bg-muted"}`}>
+      return <button key={id} type="button" aria-label={`${item.platform} ${item.name}, ${item.width} by ${item.height} pixels`} aria-pressed={activePlacement === id} onClick={() => setActivePlacement(id)} className={`flex min-h-11 min-w-20 shrink-0 flex-col items-center justify-center rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${activePlacement === id ? "border-primary bg-accent text-accent-foreground" : "border-border bg-card text-muted-foreground hover:bg-muted"}`}>
         <span className="font-semibold">{item.platform}</span><span>{item.width} × {item.height}</span>
       </button>;
     })}
@@ -726,8 +727,8 @@ export function SocialAssetExporterEditor() {
     {!presentationMode && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
       <div className="mx-auto flex max-w-lg gap-2">
         <Button type="button" variant="outline" className="min-h-11" aria-label="Undo" title="Undo" disabled={!historyState.canUndo} onClick={undo}><Undo2 /></Button>
-        <Button type="button" variant="outline" className="min-h-11" onClick={() => setPresentationMode(true)}><Eye className="mr-1 size-4" />Preview</Button>
-        <Button type="button" className="min-h-11 flex-1" disabled={!canExport} onClick={exportPack}><ArrowDownToLine className="mr-1.5 size-4" />Download {selectedIds.length} sizes</Button>
+        <Button type="button" variant="outline" className="min-h-11" aria-label="Preview only" onClick={() => setPresentationMode(true)}><Eye className="size-4" /><span className="ml-1 hidden min-[400px]:inline">Preview</span></Button>
+        <Button type="button" className="min-h-11 min-w-0 flex-1" disabled={!canExport} onClick={exportPack}><ArrowDownToLine className="mr-1.5 size-4" />Download ({selectedIds.length})</Button>
       </div>
     </div>}
   </div>;
