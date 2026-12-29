@@ -19,7 +19,7 @@ import {
   assetTotalBytes, createAssetId, loadImage, readImage, socialAssetStorage, storageErrorMessage,
 } from "./storage";
 import { createProjectFile, readProjectFile, saveBlob } from "./project-file";
-import { createZip } from "./zip";
+import { createZip, type ArchiveEntry } from "./zip";
 import { saveMockupTransfer } from "./mockup-transfer";
 import { deleteBrandPreset, listBrandPresets, MAX_PRESETS, saveBrandPreset, type BrandPreset } from "./brand-presets";
 import { BrandPresetsPanel } from "./brand-presets-panel";
@@ -129,6 +129,7 @@ export function SocialAssetExporterEditor() {
   const [busy, setBusy] = useState<string | null>(null);
   const [actualSizes, setActualSizes] = useState<StoredOutputSize>({});
   const [exportedCount, setExportedCount] = useState(0);
+  const [partialOutputs, setPartialOutputs] = useState<ArchiveEntry[]>([]);
   const [brandPresets, setBrandPresets] = useState<BrandPreset[]>([]);
   const sourcePicker = useRef<HTMLInputElement>(null);
   const logoPicker = useRef<HTMLInputElement>(null);
@@ -140,6 +141,7 @@ export function SocialAssetExporterEditor() {
   const stateRef = useRef<EditorSnapshot>({ composition, assets });
   const hasUserChanges = useRef(false);
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const exportController = useRef<AbortController | null>(null);
   const saveRevision = useRef(0);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
 
@@ -418,10 +420,15 @@ export function SocialAssetExporterEditor() {
     setError(null);
     setNotice(null);
     setActualSizes({});
+    setPartialOutputs([]);
+    const controller = new AbortController();
+    exportController.current = controller;
     try {
-      const outputs = [];
+      const outputs: ArchiveEntry[] = [];
       const sizeMap: StoredOutputSize = {};
       for (const id of current.composition.selectedPlacementIds) {
+        if (controller.signal.aborted) throw new DOMException("Export cancelled.", "AbortError");
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         const placement = PLACEMENT_BY_ID[id];
         const settings = effectiveSettings(current.composition, id);
         const renderSettings = current.composition.outputFormat === "image/jpeg" && settings.background === null ? { ...settings, background: "#ffffff" } : settings;
@@ -431,15 +438,28 @@ export function SocialAssetExporterEditor() {
         const extension = current.composition.outputFormat === "image/jpeg" ? "jpg" : current.composition.outputFormat.split("/")[1];
         const base = slugify(current.composition.packName);
         outputs.push({ path: `${placement.platform}/${placement.folder}/${base}__${id}.${extension}`, blob: rendered.blob });
+        setPartialOutputs([...outputs]);
         sizeMap[id] = rendered.blob.size;
         setBusy(`Rendered ${outputs.length} of ${current.composition.selectedPlacementIds.length}…`);
       }
-      const archive = await createZip(outputs);
+      const archive = await createZip(outputs, { signal: controller.signal, onProgress: (done, total) => setBusy(`Packaging ${done} of ${total}…`) });
       saveBlob(archive, `${slugify(current.composition.packName)}-social-assets.zip`);
       setActualSizes(sizeMap);
       setExportedCount(outputs.length);
       setNotice(`Downloaded ${outputs.length} image${outputs.length === 1 ? "" : "s"} in a ${formatBytes(archive.size)} ZIP. Images were rendered directly from the master file.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The image pack could not be exported. Your work is still here."); }
+      setPartialOutputs([]);
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") setNotice("Export cancelled. Completed images are available below.");
+      else setError(cause instanceof Error ? cause.message : "The image pack could not be exported. Your work is still here.");
+    }
+    finally { exportController.current = null; setBusy(null); }
+  }
+
+  async function downloadPartial() {
+    if (!partialOutputs.length) return;
+    setBusy("Packaging completed images…");
+    try { const archive = await createZip(partialOutputs); saveBlob(archive, `${slugify(stateRef.current.composition.packName)}-partial.zip`); setNotice(`Downloaded ${partialOutputs.length} completed images.`); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not package completed images."); }
     finally { setBusy(null); }
   }
 
@@ -642,7 +662,8 @@ export function SocialAssetExporterEditor() {
 
       {error && <div role="alert" className={`mb-3 flex items-start gap-2 rounded-[var(--radius-control)] border px-3 py-2.5 text-sm ${statusColor}`}><CircleAlert className="mt-0.5 size-4 shrink-0" /><p className="flex-1">{error}</p><button type="button" onClick={() => setError(null)} className="underline">Dismiss</button></div>}
       {notice && !error && <div role="status" className={`mb-3 flex items-start gap-2 rounded-[var(--radius-control)] border px-3 py-2.5 text-sm ${statusColor}`}><Check className="mt-0.5 size-4 shrink-0" /><p className="flex-1">{notice}</p><button type="button" onClick={() => setNotice(null)} className="underline">Dismiss</button></div>}
-      {busy && <div role="status" aria-live="polite" className="mb-3 flex items-center gap-2 rounded-[var(--radius-control)] border border-border bg-muted/50 px-3 py-2.5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{busy}</div>}
+      {busy && <div role="status" aria-live="polite" className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-border bg-muted/50 px-3 py-2.5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{busy}{exportController.current && <Button type="button" size="sm" variant="outline" onClick={() => exportController.current?.abort()}>Cancel after current step</Button>}</div>}
+      {!busy && partialOutputs.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-border bg-card p-3 text-sm"><span>{partialOutputs.length} images completed in the last attempt.</span><Button type="button" size="sm" variant="outline" onClick={() => void downloadPartial()}>Download completed images</Button><Button type="button" size="sm" variant="ghost" onClick={() => setPartialOutputs([])}>Clear</Button></div>}
 
       <div className={`grid items-start gap-3 ${presentationMode ? "lg:grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_minmax(300px,340px)]"}`}>
         <section className="order-1 min-w-0" aria-label="Output preview">
@@ -695,6 +716,7 @@ export function SocialAssetExporterEditor() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold">Before you download</h2>
+            <p className="mt-1 text-xs text-muted-foreground">{selectedIds.length} images · {composition.outputFormat.replace("image/", "").toUpperCase()} · dimensions are listed for each selected size.</p>
             {incompatibleFormat && <p className="mt-2 text-xs text-warning-foreground">{composition.outputFormat === "image/webp" ? "Choose PNG or JPEG to export these placements." : "Choose JPEG for App Store screenshots."} <a href="#pack-export-settings" className="font-medium underline">Change format</a></p>}
             {!sourceAsset ? <p className="mt-1 text-xs text-muted-foreground">Add a master image to check the selected placements.</p> : <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
               {selectedIds.map((id) => {
