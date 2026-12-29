@@ -1,4 +1,5 @@
 import type { MockupComposition, MockupTemplate } from "./model";
+import { cropLimits } from "./crop";
 
 export type LoadedMockupImage = {
   image: CanvasImageSource;
@@ -118,8 +119,11 @@ function makeScreenSource(image: LoadedMockupImage, template: MockupTemplate, co
     : Math.min(canvas.width / image.width, canvas.height / image.height)) * composition.zoom;
   const drawWidth = image.width * scale;
   const drawHeight = image.height * scale;
-  const x = (canvas.width - drawWidth) / 2 + (composition.panX / 100) * canvas.width;
-  const y = (canvas.height - drawHeight) / 2 + (composition.panY / 100) * canvas.height;
+  const limits = cropLimits(template, image, composition);
+  const panX = Math.max(-limits.x, Math.min(limits.x, composition.panX));
+  const panY = Math.max(-limits.y, Math.min(limits.y, composition.panY));
+  const x = (canvas.width - drawWidth) / 2 + (panX / 100) * canvas.width;
+  const y = (canvas.height - drawHeight) / 2 + (panY / 100) * canvas.height;
   context.drawImage(image.image, x, y, drawWidth, drawHeight);
   const brightness = composition.brightness ?? 0;
   if (brightness !== 0) {

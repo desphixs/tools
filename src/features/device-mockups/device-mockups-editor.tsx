@@ -40,6 +40,8 @@ import {
 } from "./model";
 import { getMockupTemplate, listMockupTemplates } from "./catalog";
 import { MockupLibrary } from "./mockup-library";
+import { constrainCrop, cropLimits } from "./crop";
+import { CropPreview } from "./crop-preview";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
 import { loadMockupImage, renderMockup, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 
@@ -95,6 +97,7 @@ function RangeSetting({
   onChange,
   onStart,
   onEnd,
+  precise = false,
 }: {
   id: string;
   label: string;
@@ -106,6 +109,7 @@ function RangeSetting({
   onChange: (value: number) => void;
   onStart: () => void;
   onEnd: () => void;
+  precise?: boolean;
 }) {
   return (
     <div
@@ -121,7 +125,7 @@ function RangeSetting({
     >
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor={id} className="text-xs font-medium text-muted-foreground">{label}</Label>
-        <span className="text-xs tabular-nums text-foreground">{display}</span>
+        <div className="flex items-center gap-2"><span className="text-xs tabular-nums text-foreground">{display}</span>{precise && <input type="number" aria-label={`${label} precise value`} className="w-16 rounded-[var(--radius-control)] border border-border bg-background px-1 py-0.5 text-right text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring" value={Number(value.toFixed(2))} min={min} max={max} step={step} disabled={max <= min} onChange={(event) => { const next = event.target.valueAsNumber; if (Number.isFinite(next)) onChange(clamp(next, min, max)); }} />}</div>
       </div>
       <Slider
         id={id}
@@ -130,6 +134,7 @@ function RangeSetting({
         min={min}
         max={max}
         step={step}
+        disabled={max <= min}
         onValueChange={(values) => onChange(typeof values === "number" ? values : values[0] ?? value)}
         onValueCommitted={onEnd}
       />
@@ -173,9 +178,11 @@ export function DeviceMockupsEditor() {
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
 
   const selectedTemplate = templates.find((template) => template.id === composition.templateId && template.version === composition.templateVersion) ?? null;
+  const panLimits = selectedTemplate && asset ? cropLimits(selectedTemplate, asset, composition) : { x: 100, y: 100 };
 
 
   const setSavedState = useCallback((next: MockupComposition, nextAsset: MockupAsset | null, markDirty: boolean) => {
+    next = constrainCrop(next, templates.find((item) => item.id === next.templateId && item.version === next.templateVersion) ?? null, nextAsset);
     compositionRef.current = next;
     assetRef.current = nextAsset;
     dirtyRef.current = markDirty;
@@ -186,7 +193,7 @@ export function DeviceMockupsEditor() {
       setNotice(null);
       setError(null);
     }
-  }, []);
+  }, [templates]);
 
   const captureSnapshot = useCallback((): EditorSnapshot => ({
     composition: compositionRef.current,
@@ -218,6 +225,7 @@ export function DeviceMockupsEditor() {
   }, [captureSnapshot, pushHistory, refreshHistoryAvailability]);
 
   const applyEdit = useCallback((next: MockupComposition, nextAsset: MockupAsset | null = assetRef.current, grouped = false) => {
+    next = constrainCrop(next, templates.find((item) => item.id === next.templateId && item.version === next.templateVersion) ?? null, nextAsset);
     const current = captureSnapshot();
     const nextSnapshot = { composition: next, asset: nextAsset };
     if (sameSnapshot(current, nextSnapshot)) return;
@@ -231,7 +239,7 @@ export function DeviceMockupsEditor() {
       refreshHistoryAvailability();
     }
     setSavedState(next, nextAsset, true);
-  }, [captureSnapshot, pushHistory, refreshHistoryAvailability, setSavedState]);
+  }, [captureSnapshot, pushHistory, refreshHistoryAvailability, setSavedState, templates]);
 
   const updateComposition = useCallback((patch: Partial<MockupComposition>, grouped = false) => {
     if (!grouped) finishHistoryGroup();
@@ -406,6 +414,8 @@ export function DeviceMockupsEditor() {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
         event.preventDefault();
         undo();
@@ -479,6 +489,8 @@ export function DeviceMockupsEditor() {
 
   useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       const file = [...(event.clipboardData?.files ?? [])].find((candidate) => SUPPORTED_MIME_TYPES.includes(candidate.type));
       if (!file) return;
       event.preventDefault();
@@ -838,7 +850,8 @@ export function DeviceMockupsEditor() {
               </div>
             </section>
 
-            {asset && <>
+            {asset && selectedTemplate && <>
+              <CropPreview asset={asset} composition={composition} template={selectedTemplate} />
               <RangeSetting
                 id="mockup-zoom"
                 label="Zoom"
@@ -850,34 +863,37 @@ export function DeviceMockupsEditor() {
                 onChange={(value) => updateComposition({ zoom: value }, true)}
                 onStart={beginScreenRangeEdit}
                 onEnd={endScreenRangeEdit}
+                precise
               />
               <RangeSetting
                 id="mockup-position-x"
                 label="Horizontal position"
                 value={composition.panX}
-                min={-100}
-                max={100}
-                step={1}
+                min={-panLimits.x}
+                max={panLimits.x}
+                step={0.1}
                 display={`${Math.round(composition.panX)}%`}
                 onChange={(value) => updateComposition({ panX: value }, true)}
                 onStart={beginScreenRangeEdit}
                 onEnd={endScreenRangeEdit}
+                precise
               />
               <RangeSetting
                 id="mockup-position-y"
                 label="Vertical position"
                 value={composition.panY}
-                min={-100}
-                max={100}
-                step={1}
+                min={-panLimits.y}
+                max={panLimits.y}
+                step={0.1}
                 display={`${Math.round(composition.panY)}%`}
                 onChange={(value) => updateComposition({ panY: value }, true)}
                 onStart={beginScreenRangeEdit}
                 onEnd={endScreenRangeEdit}
+                precise
               />
-              <Button variant="ghost" size="sm" className="gap-2 px-0 text-muted-foreground" onClick={() => updateComposition({ fit: "fill", zoom: 1, panX: 0, panY: 0 })}>
+              <div className="flex flex-wrap items-center gap-3"><Button variant="outline" size="sm" onClick={() => updateComposition({ panX: 0, panY: 0 })}>Center</Button><Button variant="ghost" size="sm" className="gap-2 text-muted-foreground" onClick={() => updateComposition({ fit: "fill", zoom: 1, panX: 0, panY: 0 })}>
                 <RotateCcw /> Reset crop
-              </Button>
+              </Button></div>
             </>}
 
             {asset && <section className="space-y-4 border-t border-border pt-5" aria-labelledby="screen-light-title">
