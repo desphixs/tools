@@ -66,10 +66,12 @@ export const collageStorage: CollageStorage = {
       if (!pending) saveRecord();
       for (const id of ids) {
         const sessionAsset = sessionAssets.get(id);
-        if (sessionAsset) assets.put(sessionAsset);
         const get = assets.get(id);
         get.onsuccess = () => {
-          if (!get.result) { failure = new Error("A photo is missing. Restore it or open a project file containing it before saving locally."); tx.abort(); return; }
+          if (!(get.result?.blob instanceof Blob)) {
+            if (sessionAsset?.blob instanceof Blob) assets.put(sessionAsset);
+            else { failure = new Error("A photo is missing. Restore it or open a project file containing it before saving locally."); tx.abort(); return; }
+          }
           if (--pending === 0) saveRecord();
         };
       }
