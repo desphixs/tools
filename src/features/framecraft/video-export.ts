@@ -1,6 +1,6 @@
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, WebMOutputFormat, type AudioSample } from "mediabunny";
+import { ALL_FORMATS, AudioSample, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, VideoSample, WebMOutputFormat } from "mediabunny";
 import type { Composition } from "./model";
-import { isVideoTimeline, sliceTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
+import { isVideoTimeline, positionedClips, sliceTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
 import { createCompositionRenderCache, renderComposition, type CompositionRenderCache, type LoadedImage } from "./render";
 
 /** Process decoded frames with their original timestamps instead of recording playback in real time. */
@@ -23,8 +23,8 @@ export async function exportStyledVideo(options: {
   if (options.clips && !isVideoTimeline(options.clips)) throw new Error("The video timeline is invalid.");
   const selectedClips = options.clips ? sliceTimeline(options.clips, options.startTime ?? 0, options.endTime ?? timelineDuration(options.clips)) : undefined;
   if (selectedClips && !selectedClips.length) throw new Error("The selected video range is empty.");
-  let elapsed = 0;
-  const spans = selectedClips?.map((clip) => { const span = { ...clip, offset: elapsed }; elapsed += clip.end - clip.start; return span; });
+  const spans = selectedClips ? positionedClips(selectedClips) : undefined;
+  const outputDuration = selectedClips ? timelineDuration(selectedClips) : 0;
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(options.blob) });
   const isMp4 = options.blob.type.startsWith("video/mp4");
   const target = new BufferTarget();
@@ -44,6 +44,8 @@ export async function exportStyledVideo(options: {
     let cache: CompositionRenderCache | undefined;
     let cachedWidth = 0;
     let cachedHeight = 0;
+    let videoEnd = 0;
+    let audioEnd = 0;
     conversion = await Conversion.init({
       input,
       output,
@@ -55,6 +57,9 @@ export async function exportStyledVideo(options: {
         processedHeight: options.composition.canvas.height,
         process(sample) {
           if (options.signal.aborted) throw new Error("Video export cancelled.");
+          let timestamp = sample.timestamp;
+          let duration = sample.duration;
+          let finalSpan = false;
           if (spans) {
             const sourceStart = sample.timestamp;
             const sourceEnd = sourceStart + Math.max(sample.duration, 0.000001);
@@ -62,8 +67,9 @@ export async function exportStyledVideo(options: {
             if (!span) return null;
             const start = Math.max(sourceStart, span.start);
             const end = Math.min(sourceEnd, span.end);
-            sample.setTimestamp(span.offset + start - span.start);
-            sample.setDuration(end - start);
+            timestamp = span.at + start - span.start;
+            duration = end - start;
+            finalSpan = span === spans[spans.length - 1] && sourceEnd >= span.end;
           }
           if (cachedWidth !== sample.displayWidth || cachedHeight !== sample.displayHeight) {
             cachedWidth = sample.displayWidth;
@@ -73,9 +79,25 @@ export async function exportStyledVideo(options: {
             images.set(options.assetId, { image: frameCanvas, width: cachedWidth, height: cachedHeight });
             cache = createCompositionRenderCache(options.composition, images);
           }
+          const output: VideoSample[] = [];
+          const blank = (start: number, length: number) => {
+            if (length <= 0.00001) return;
+            frameContext.fillStyle = "#000";
+            frameContext.fillRect(0, 0, cachedWidth, cachedHeight);
+            renderComposition(outputCanvas, options.composition, images, false, false, "#ffffff", false, "#7047eb", 1, false, false, cache);
+            output.push(new VideoSample(outputCanvas, { timestamp: start, duration: length }));
+          };
+          if (spans && timestamp > videoEnd + 0.001) blank(videoEnd, timestamp - videoEnd);
           sample.draw(frameContext, 0, 0, cachedWidth, cachedHeight);
           renderComposition(outputCanvas, options.composition, images, false, false, "#ffffff", false, "#7047eb", 1, false, false, cache);
-          return outputCanvas;
+          if (!spans) return outputCanvas;
+          output.push(new VideoSample(outputCanvas, { timestamp, duration }));
+          videoEnd = timestamp + duration;
+          if (finalSpan && outputDuration > videoEnd + 0.001) {
+            blank(videoEnd, outputDuration - videoEnd);
+            videoEnd = outputDuration;
+          }
+          return output;
         },
       },
       ...(spans ? { audio: {
@@ -88,8 +110,24 @@ export async function exportStyledVideo(options: {
             const last = Math.min(sample.numberOfFrames, Math.ceil((span.end - sample.timestamp) * sample.sampleRate - 0.00001));
             if (last <= first) continue;
             const part = sample.trim(first, last);
-            part.setTimestamp(span.offset + sample.timestamp + first / sample.sampleRate - span.start);
+            const timestamp = span.at + sample.timestamp + first / sample.sampleRate - span.start;
+            while (timestamp - audioEnd > 1 / sample.sampleRate) {
+              const frames = Math.min(sample.sampleRate, Math.round((timestamp - audioEnd) * sample.sampleRate));
+              if (!frames) break;
+              kept.push(new AudioSample({ data: new Float32Array(frames * sample.numberOfChannels), format: "f32-planar", numberOfChannels: sample.numberOfChannels, sampleRate: sample.sampleRate, timestamp: audioEnd }));
+              audioEnd += frames / sample.sampleRate;
+            }
+            part.setTimestamp(timestamp);
             kept.push(part);
+            audioEnd = timestamp + part.duration;
+            if (span === spans[spans.length - 1] && sample.timestamp + sample.duration >= span.end) {
+              while (outputDuration - audioEnd > 1 / sample.sampleRate) {
+                const frames = Math.min(sample.sampleRate, Math.round((outputDuration - audioEnd) * sample.sampleRate));
+                if (!frames) break;
+                kept.push(new AudioSample({ data: new Float32Array(frames * sample.numberOfChannels), format: "f32-planar", numberOfChannels: sample.numberOfChannels, sampleRate: sample.sampleRate, timestamp: audioEnd }));
+                audioEnd += frames / sample.sampleRate;
+              }
+            }
           }
           return kept.length ? kept : null;
         },
