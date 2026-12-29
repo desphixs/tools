@@ -176,7 +176,7 @@ export function TabRecorder() {
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         <Link href="/" aria-label="Back to tools" className="rounded p-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /></Link>
         <ToolBrandMark />
-        <h1 className="hidden text-sm font-semibold sm:block">Screen Recorder</h1>
+        <h1 className="hidden text-sm font-semibold sm:block">Screen Recorder &amp; Editor</h1>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto py-1">
         <Popover>
