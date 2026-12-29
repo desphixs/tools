@@ -1,4 +1,4 @@
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, WebMOutputFormat } from "mediabunny";
+import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, WebMOutputFormat, type AudioSample } from "mediabunny";
 import type { Composition } from "./model";
 import { isVideoTimeline, sliceTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
 import { createCompositionRenderCache, renderComposition, type CompositionRenderCache, type LoadedImage } from "./render";
@@ -80,7 +80,7 @@ export async function exportStyledVideo(options: {
       },
       ...(spans ? { audio: {
         forceTranscode: true,
-        process(sample) {
+        process(sample: AudioSample) {
           if (options.signal.aborted) throw new Error("Video export cancelled.");
           const kept: typeof sample[] = [];
           for (const span of spans) {

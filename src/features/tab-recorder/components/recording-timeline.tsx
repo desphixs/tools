@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState, type RefObject } from "react";
 import { Pause, Play, Redo2, Scissors, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
@@ -22,6 +22,7 @@ export function RecordingTimeline({ videoRef, clips, onChange, disabled }: Props
   const [position, setPosition] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [razor, setRazor] = useState(false);
   const [selected, setSelected] = useState("");
   const [past, setPast] = useState<VideoClip[][]>([]);
   const [future, setFuture] = useState<VideoClip[][]>([]);
@@ -82,13 +83,14 @@ export function RecordingTimeline({ videoRef, clips, onChange, disabled }: Props
     setPosition(time);
     if (video) video.currentTime = timelineToSource(clips, time);
   };
-  const split = () => {
-    const next = splitTimeline(clips, position);
+  const splitAt = (time: number) => {
+    const next = splitTimeline(clips, time);
     if (next !== clips) {
-      const sourceTime = timelineToSource(clips, position);
+      const sourceTime = timelineToSource(clips, time);
       const right = next.find((clip) => Math.abs(clip.start - sourceTime) < 0.001);
       apply(next);
       if (right) setSelected(right.id);
+      seek(time);
     }
   };
   const remove = () => {
@@ -104,12 +106,13 @@ export function RecordingTimeline({ videoRef, clips, onChange, disabled }: Props
 
   return <section className="space-y-3 rounded-[var(--radius-card)] border bg-card p-4" aria-label="Recording timeline">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h2 className="text-sm font-semibold">Timeline</h2><p className="text-xs text-muted-foreground">Move the playhead, split, then remove unwanted clips.</p></div>
+      <div><h2 className="text-sm font-semibold">Timeline</h2><p className="text-xs text-muted-foreground">Use Razor to cut a clip, then select and remove unwanted sections.</p></div>
       <span className="text-xs tabular-nums text-muted-foreground">{clock(position)} / {clock(duration)}</span>
     </div>
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant="outline" disabled={disabled || !clips.length} onClick={() => { const video = videoRef.current; if (!video) return; if (video.paused) void video.play().catch(() => undefined); else video.pause(); }}>{playing ? <Pause /> : <Play />}{playing ? "Pause" : "Play"}</Button>
-      <Button size="sm" variant="outline" disabled={disabled || !clips.length} onClick={split}><Scissors /> Split</Button>
+      <Button size="sm" variant={razor ? "secondary" : "outline"} aria-pressed={razor} disabled={disabled || !clips.length} onClick={() => setRazor((value) => !value)}><Scissors /> Razor</Button>
+      <Button size="sm" variant="outline" disabled={disabled || !clips.length} onClick={() => splitAt(position)}>Split at playhead</Button>
       <Button size="sm" variant="outline" disabled={disabled || clips.length < 2} onClick={remove}><Trash2 /> Remove clip</Button>
       <Button size="icon-sm" variant="ghost" aria-label="Undo cut" disabled={disabled || !past.length} onClick={undo}><Undo2 /></Button>
       <Button size="icon-sm" variant="ghost" aria-label="Redo cut" disabled={disabled || !future.length} onClick={redo}><Redo2 /></Button>
@@ -118,7 +121,7 @@ export function RecordingTimeline({ videoRef, clips, onChange, disabled }: Props
     <div className="flex h-12 gap-1 overflow-hidden rounded-[var(--radius-control)] bg-muted p-1" aria-label="Clips">
       {clips.map((clip, index) => {
         const start = offset; offset += clip.end - clip.start;
-        return <button key={clip.id} type="button" aria-label={`Select clip ${index + 1}, ${clock(clip.end - clip.start)} long`} aria-pressed={clip.id === activeId} disabled={disabled} onClick={() => { setSelected(clip.id); seek(start); }} style={{ flexGrow: clip.end - clip.start, flexBasis: 0 }} className={`min-w-0 overflow-hidden rounded border px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring ${clip.id === activeId ? "border-primary bg-primary/20 text-foreground" : "border-border bg-background text-muted-foreground"}`}>Clip {index + 1}</button>;
+        return <button key={clip.id} type="button" aria-label={`${razor ? "Cut" : "Select"} clip ${index + 1}, ${clock(clip.end - clip.start)} long`} aria-pressed={clip.id === activeId} disabled={disabled} onClick={(event) => { if (razor) { const rect = event.currentTarget.getBoundingClientRect(); const fraction = event.detail === 0 ? (position - start) / (clip.end - clip.start) : (event.clientX - rect.left) / rect.width; splitAt(start + Math.max(0, Math.min(1, fraction)) * (clip.end - clip.start)); } else { setSelected(clip.id); seek(start); } }} style={{ flexGrow: clip.end - clip.start, flexBasis: 0 }} className={`min-w-0 overflow-hidden rounded border px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring ${razor ? "cursor-crosshair" : ""} ${clip.id === activeId ? "border-primary bg-primary/20 text-foreground" : "border-border bg-background text-muted-foreground"}`}>Clip {index + 1}</button>;
       })}
     </div>
     <label className="block text-xs text-muted-foreground" htmlFor="recording-playhead">Playhead</label>

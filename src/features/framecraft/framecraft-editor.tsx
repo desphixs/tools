@@ -416,6 +416,7 @@ export function FramecraftEditor() {
           const loaded = await loadVideo(asset.blob);
           if (cancelled) { URL.revokeObjectURL(loaded.url); return [id, null] as const; }
           videoUrls.push(loaded.url);
+          if (asset.timeline?.[0]?.start) loaded.video.currentTime = asset.timeline[0].start;
           return [id, { image: loaded.video, width: loaded.width, height: loaded.height, timeline: asset.timeline }] as const;
         }
         return [id, await createObjectUrlImage(asset.blob)] as const;
@@ -1149,13 +1150,14 @@ export function FramecraftEditor() {
       setVideoTime(clips ? sourceToTimeline(clips, sourceVideo.currentTime) : sourceVideo.currentTime);
       setVideoDuration(clips ? timelineDuration(clips) : Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0);
     };
+    sourceVideo.addEventListener("seeked", update);
     sourceVideo.addEventListener("timeupdate", update);
     sourceVideo.addEventListener("durationchange", update);
     sourceVideo.addEventListener("play", update);
     sourceVideo.addEventListener("pause", update);
     sourceVideo.addEventListener("ended", update);
     update();
-    return () => { sourceVideo.pause(); ["timeupdate", "durationchange", "play", "pause", "ended"].forEach((event) => sourceVideo.removeEventListener(event, update)); };
+    return () => { sourceVideo.pause(); ["seeked", "timeupdate", "durationchange", "play", "pause", "ended"].forEach((event) => sourceVideo.removeEventListener(event, update)); };
   }, [sourceVideo, sourceImage]);
   useEffect(() => {
     if (!sourceImage || !composition.screenshot.aspectLocked) return;
@@ -1320,7 +1322,7 @@ export function FramecraftEditor() {
       <section ref={workspaceRef} className="relative flex min-h-[280px] flex-1 flex-col bg-workspace sm:min-h-[330px] md:min-w-0" aria-label="Composition workspace">
             <div className="flex h-11 shrink-0 items-center justify-between px-3 sm:px-5">
               <div className="flex items-center gap-1">
-              {sourceVideo && <><Button variant="outline" size="sm" onClick={() => { if (sourceVideo.paused) void sourceVideo.play().catch(() => setError("Could not play this video.")); else sourceVideo.pause(); }}>{videoPlaying ? "Pause" : "Play"}</Button><label className="sr-only" htmlFor="video-seek">Video position</label><input id="video-seek" className="w-20 accent-primary sm:w-32" type="range" min={0} max={videoDuration || 1} step={0.01} value={Math.min(videoTime, videoDuration || 1)} disabled={!videoDuration} onChange={(event) => { seekVideo(sourceVideo, sourceImage?.timeline ? timelineToSource(sourceImage.timeline, Number(event.target.value)) : Number(event.target.value)); }} /></>}
+              {sourceVideo && <><Button variant="outline" size="sm" onClick={() => { if (sourceVideo.paused) { if (sourceImage?.timeline && sourceToTimeline(sourceImage.timeline, sourceVideo.currentTime) >= timelineDuration(sourceImage.timeline) - 0.005) seekVideo(sourceVideo, sourceImage.timeline[0].start); void sourceVideo.play().catch(() => setError("Could not play this video.")); } else sourceVideo.pause(); }}>{videoPlaying ? "Pause" : "Play"}</Button><label className="sr-only" htmlFor="video-seek">Video position</label><input id="video-seek" className="w-20 accent-primary sm:w-32" type="range" min={0} max={videoDuration || 1} step={0.01} value={Math.min(videoTime, videoDuration || 1)} disabled={!videoDuration} onChange={(event) => { seekVideo(sourceVideo, sourceImage?.timeline ? timelineToSource(sourceImage.timeline, Number(event.target.value)) : Number(event.target.value)); }} /></>}
               <Button variant={!preview ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setCompare(false); setPreview(false); }}>Edit</Button>
               <Button variant={compare ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setCompare(true); setPreview(true); }}>Original</Button>
               <Button variant={preview && !compare ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setPreview(true); setCompare(false); }}>Finished</Button>
