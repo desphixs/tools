@@ -12,6 +12,8 @@ import { createAssetId, framecraftStorage } from "@/features/framecraft/storage"
 import { downloadBlob, loadVideo, MAX_VIDEO_BYTES, recorderMimeType } from "@/features/framecraft/video";
 import { exportStyledVideo } from "@/features/framecraft/video-export";
 import { cropComposition, HANDOFF_KEY, type RecordingCrop } from "@/features/framecraft/recording-crop";
+import { isUncutTimeline, type VideoClip } from "@/features/shared/video-timeline";
+import { RecordingTimeline } from "./components/recording-timeline";
 
 const presets: Record<string, [number, number]> = { "1440 × 900": [1440, 900], "1920 × 1080": [1920, 1080], "1080 × 1920": [1080, 1920], "1080 × 1080": [1080, 1080] };
 const bitrates: Record<string, number> = { high: 8000000, medium: 4000000, low: 2000000 };
@@ -19,6 +21,7 @@ const bitrates: Record<string, number> = { high: 8000000, medium: 4000000, low: 
 export function TabRecorder() {
   const router = useRouter();
   const previewRef = useRef<HTMLVideoElement>(null);
+  const resultVideoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -27,6 +30,7 @@ export function TabRecorder() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [recording, setRecording] = useState(false);
   const [result, setResult] = useState<Blob | null>(null);
+  const [clips, setClips] = useState<VideoClip[]>([]);
   const [resultUrl, setResultUrl] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -61,7 +65,7 @@ export function TabRecorder() {
         throw new Error("Choose a browser tab in the sharing dialog, then try again.");
       }
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = chosen; setStream(chosen); setResult(null); setResultUrl("");
+      streamRef.current = chosen; setStream(chosen); setResult(null); setResultUrl(""); setClips([]);
       chosen.getVideoTracks()[0].addEventListener("ended", () => {
         if (recorderRef.current?.state === "recording") recorderRef.current.stop();
         chosen.getTracks().forEach((track) => track.stop());
@@ -100,14 +104,14 @@ export function TabRecorder() {
     try {
       const source = await loadVideo(result);
       URL.revokeObjectURL(source.url);
-      if (source.width === crop.width && source.height === crop.height) {
+      if (source.width === crop.width && source.height === crop.height && (!clips.length || isUncutTimeline(clips, source.duration))) {
         downloadBlob(result, `tab-recording-${crop.width}x${crop.height}.${result.type.includes("mp4") ? "mp4" : "webm"}`);
         setNotice("Recording downloaded.");
         return;
       }
       const id = "recording";
       const composition = cropComposition(id, source.width, source.height, crop, false);
-      const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], signal: controller.signal, onProgress: (value) => setProgress(Math.round(value * 100)) });
+      const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], clips: clips.length && !isUncutTimeline(clips, source.duration) ? clips : undefined, signal: controller.signal, onProgress: (value) => setProgress(Math.round(value * 100)) });
       downloadBlob(blob, `tab-recording-${crop.width}x${crop.height}.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       setNotice("Recording downloaded.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the recording."); }
@@ -123,7 +127,7 @@ export function TabRecorder() {
       if (draft && !window.confirm("Opening this recording will replace your Framecraft recovery draft. Continue?")) return;
       const source = await loadVideo(result); URL.revokeObjectURL(source.url);
       const id = createAssetId();
-      await framecraftStorage.saveAsset({ id, blob: result, name: "Tab recording", mimeType: result.type, width: source.width, height: source.height, updatedAt: Date.now() });
+      await framecraftStorage.saveAsset({ id, blob: result, name: "Tab recording", mimeType: result.type, width: source.width, height: source.height, updatedAt: Date.now(), ...(clips.length && !isUncutTimeline(clips, source.duration) ? { timeline: clips } : {}) });
       sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ id, crop }));
       if (draft) await framecraftStorage.clearDraft();
       router.push("/tools/framecraft");
@@ -137,8 +141,10 @@ export function TabRecorder() {
       <section className="space-y-4"><div><h2 className="text-xl font-semibold">Record a browser tab</h2><p className="mt-1 text-sm text-muted-foreground">Choose a tab, record it, then download or style your video.</p></div>
         {(error || notice) && <p role={error ? "alert" : "status"} className="rounded-[var(--radius-control)] border p-3 text-sm">{error || notice}</p>}
         <div className="flex min-h-72 items-center justify-center overflow-hidden rounded-[var(--radius-card)] border bg-muted p-4">
-          {stream || resultUrl ? <div className="relative w-full max-w-3xl overflow-hidden bg-black" style={{ aspectRatio: validSize ? `${crop.width} / ${crop.height}` : "16 / 9", maxWidth: validSize ? `min(100%, ${560 * crop.width / crop.height}px)` : "100%" }}>{stream ? <video ref={previewRef} autoPlay muted playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} /> : <video src={resultUrl} controls playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} />}</div> : <p className="text-sm text-muted-foreground">Your tab preview will appear here.</p>}
+          {stream || resultUrl ? <div className="relative w-full max-w-3xl overflow-hidden bg-black" style={{ aspectRatio: validSize ? `${crop.width} / ${crop.height}` : "16 / 9", maxWidth: validSize ? `min(100%, ${560 * crop.width / crop.height}px)` : "100%" }}>{stream ? <video ref={previewRef} autoPlay muted playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onLoadedMetadata={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); }} className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} />}</div> : <p className="text-sm text-muted-foreground">Your tab preview will appear here.</p>}
         </div>
+        {resultUrl && clips.length > 0 && <RecordingTimeline key={resultUrl} videoRef={resultVideoRef} clips={clips} onChange={setClips} disabled={busy} />}
+        {resultUrl && clips.length === 0 && <p className="text-xs text-muted-foreground">This recording cannot be trimmed until its duration is available. You can still download the original.</p>}
         <p className="text-xs text-muted-foreground">Preview shows the selected output crop.</p><div className="flex flex-wrap gap-2">{!stream && !recording && <Button onClick={() => void chooseTab()} disabled={busy}>Choose tab</Button>}{stream && !recording && <Button onClick={start} disabled={!validSize}><Circle /> Start recording</Button>}{recording && <Button onClick={() => recorderRef.current?.stop()}><Square /> Stop recording</Button>}{result && <><Button onClick={() => void download()} disabled={busy || !validSize}>Download recording</Button><Button variant="outline" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Framecraft</Button><Button variant="ghost" onClick={() => downloadBlob(result, `tab-original.${result.type.includes("mp4") ? "mp4" : "webm"}`)} disabled={busy}>Download original tab</Button></>}{busy && <Button variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}</div>
         {recording && <p role="status" className="text-sm text-muted-foreground">Recording. You can stop sharing from your browser. Maximum length: five minutes. Framecraft accepts recordings up to 80 MB.</p>}
         {busy && <p role="status" className="text-sm text-muted-foreground">Preparing video: {progress}%.</p>}

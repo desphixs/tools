@@ -1,4 +1,4 @@
-﻿export type VideoClip = { id: string; start: number; end: number };
+export type VideoClip = { id: string; start: number; end: number };
 
 export function isVideoTimeline(value: unknown): value is VideoClip[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 500) return false;
@@ -85,4 +85,10 @@ export function keepPlaybackInTimeline(video: HTMLVideoElement, clips: VideoClip
   video.pause();
   video.currentTime = clips[clips.length - 1].end;
   return true;
+}
+
+/** Splitting alone does not change which part of the source is kept. */
+export function isUncutTimeline(clips: VideoClip[], duration: number): boolean {
+  if (!clips.length || !Number.isFinite(duration) || Math.abs(clips[0].start) > 0.00001 || Math.abs(clips[clips.length - 1].end - duration) > 0.00001) return false;
+  return clips.every((clip, index) => index === 0 || Math.abs(clip.start - clips[index - 1].end) < 0.00001);
 }
