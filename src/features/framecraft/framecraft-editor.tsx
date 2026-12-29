@@ -63,6 +63,9 @@ import { BackgroundControls } from "./components/background-controls";
 import { CanvasControls } from "./components/canvas-controls";
 import { ScreenshotControls } from "./components/screenshot-controls";
 import { canvasPresets, type CanvasPreset } from "./presets";
+import { loadVideo, MAX_VIDEO_BYTES, VIDEO_TYPES, downloadBlob } from "./video";
+import { exportStyledVideo } from "./video-export";
+import { cropComposition, HANDOFF_KEY, type RecordingCrop } from "./recording-crop";
 
 const FRAMECRAFT_UI_PREFERENCES_KEY = "framecraft:ui-preferences:v1";
 
@@ -99,6 +102,8 @@ function readImage(file: Blob): Promise<{ width: number; height: number }> {
   });
 }
 
+function seekVideo(video: HTMLVideoElement, time: number) { video.currentTime = time; }
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
@@ -125,19 +130,21 @@ async function decodeProject(file: File): Promise<{ composition: Composition; as
     if (
       typeof id !== "string" || id.length === 0 || id.length > 80 || seenIds.has(id) ||
       typeof name !== "string" || name.length > 255 ||
-      !["image/png", "image/jpeg", "image/webp"].includes(String(mimeType)) ||
+      !["image/png", "image/jpeg", "image/webp", ...VIDEO_TYPES].includes(String(mimeType)) ||
       !Number.isInteger(width) || !Number.isInteger(height) ||
       Number(width) < 1 || Number(height) < 1 || Number(width) > MAX_SOURCE_DIMENSION || Number(height) > MAX_SOURCE_DIMENSION ||
       Number(width) * Number(height) > MAX_SOURCE_PIXELS ||
       typeof updatedAt !== "number" || !Number.isFinite(updatedAt) ||
-      typeof dataUrl !== "string" || dataUrl.length > MAX_UPLOAD_BYTES * 1.5
+      typeof dataUrl !== "string" || dataUrl.length > MAX_VIDEO_BYTES * 1.5
     ) {
       throw new Error("This project contains an invalid or oversized image.");
     }
     seenIds.add(id);
     const blob = await dataUrlToBlob(dataUrl);
-    if (blob.type !== mimeType || blob.size > MAX_UPLOAD_BYTES) throw new Error("This project contains an unsupported or oversized image.");
-    const actualDimensions = await readImage(blob);
+    if (blob.type !== mimeType || blob.size > MAX_VIDEO_BYTES) throw new Error("This project contains an unsupported or oversized asset.");
+    const loadedVideo = blob.type.startsWith("video/") ? await loadVideo(blob) : null;
+    const actualDimensions = loadedVideo ? { width: loadedVideo.width, height: loadedVideo.height } : await readImage(blob);
+    if (loadedVideo) URL.revokeObjectURL(loadedVideo.url);
     if (actualDimensions.width !== width || actualDimensions.height !== height) throw new Error("An image does not match its saved dimensions.");
     assets.push({ id, blob, name, mimeType: String(mimeType), ...actualDimensions, updatedAt });
   }
@@ -197,6 +204,11 @@ export function FramecraftEditor() {
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<Map<string, LoadedImage>>(new Map());
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [videoQuality, setVideoQuality] = useState("high");
+  const exportAbortRef = useRef<AbortController | null>(null);
   const volatileAssetsRef = useRef(new Map<string, FramecraftAsset>());
   const [assetRevision, setAssetRevision] = useState(0);
   const [activeLayer, setActiveLayer] = useState<ActiveLayer>("screenshot");
@@ -349,6 +361,28 @@ export function FramecraftEditor() {
   }, []);
 
   useEffect(() => {
+    if (!storageReady) return;
+    const raw = sessionStorage.getItem(HANDOFF_KEY);
+    if (!raw) return;
+    let cancelled = false;
+    async function receiveRecording() {
+      try {
+        const handoff: { id: string; crop: RecordingCrop } = JSON.parse(raw!);
+        const { id, crop } = handoff;
+        if (typeof id !== "string" || !crop || !Number.isInteger(crop.width) || !Number.isInteger(crop.height) || crop.width < 200 || crop.height < 200 || crop.width > 3840 || crop.height > 3840 || crop.width * crop.height > 8294400 || !Number.isFinite(crop.x) || !Number.isFinite(crop.y) || crop.x < 0 || crop.x > 100 || crop.y < 0 || crop.y > 100) throw new Error("The recording settings are invalid.");
+        const asset = await framecraftStorage.getAsset(id);
+        if (!asset || !VIDEO_TYPES.includes(asset.mimeType)) throw new Error("The recording is no longer available. Import it from your device instead.");
+        if (cancelled) return;
+        setCurrent(cropComposition(id, asset.width, asset.height, crop, true));
+        setRecovery(null); setAssetRevision((value) => value + 1); setNotice("Recording ready to style.");
+        sessionStorage.removeItem(HANDOFF_KEY);
+      } catch (cause) { if (!cancelled) { sessionStorage.removeItem(HANDOFF_KEY); setError(cause instanceof Error ? cause.message : "Could not open the recording."); } }
+    }
+    void receiveRecording();
+    return () => { cancelled = true; };
+  }, [storageReady, setCurrent]);
+
+  useEffect(() => {
     if (!storageReady || !dirty) return;
     const timer = window.setTimeout(() => {
       framecraftStorage.saveDraft(composition).catch((cause) => {
@@ -361,6 +395,7 @@ export function FramecraftEditor() {
   useEffect(() => {
     const assetIds = [...new Set([composition.background.assetId, composition.screenshot.assetId].filter((id): id is string => Boolean(id)))];
     let cancelled = false;
+    const videoUrls: string[] = [];
     async function loadImages() {
       const entries = await Promise.all(assetIds.map(async (id) => {
         let asset = volatileAssetsRef.current.get(id);
@@ -370,6 +405,12 @@ export function FramecraftEditor() {
           // Keep session-only assets available when browser storage is blocked.
         }
         if (!asset) return [id, null] as const;
+        if (asset.mimeType.startsWith("video/")) {
+          const loaded = await loadVideo(asset.blob);
+          if (cancelled) { URL.revokeObjectURL(loaded.url); return [id, null] as const; }
+          videoUrls.push(loaded.url);
+          return [id, { image: loaded.video, width: loaded.width, height: loaded.height }] as const;
+        }
         return [id, await createObjectUrlImage(asset.blob)] as const;
       }));
       if (cancelled) return;
@@ -383,7 +424,7 @@ export function FramecraftEditor() {
     loadImages().catch(() => {
       if (!cancelled) setError("A saved image could not be opened. You can replace it from the image controls.");
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; videoUrls.forEach((url) => URL.revokeObjectURL(url)); };
   }, [composition.background.assetId, composition.screenshot.assetId, assetRevision]);
 
   useEffect(() => {
@@ -398,7 +439,17 @@ export function FramecraftEditor() {
       const pixelBudgetScale = Math.sqrt(MAX_CANVAS_PIXELS / (width * height));
       const dimensionLimitScale = (MAX_CANVAS_DIMENSION * 2) / Math.max(width, height);
       const previewScale = Math.max(1, Math.min(requestedScale, pixelBudgetScale, dimensionLimitScale));
-      renderComposition(canvas, composition, images, !preview && !compare && activeLayer === "screenshot", compare, undefined, showGuides, selectionColor, previewScale, showScreenshotOutline, showResizeHandle);
+      const draw = () => renderComposition(canvas, composition, images, !preview && !compare && activeLayer === "screenshot", compare, undefined, showGuides, selectionColor, previewScale, showScreenshotOutline, showResizeHandle);
+      draw();
+      const source = composition.screenshot.assetId ? images.get(composition.screenshot.assetId)?.image : undefined;
+      if (source instanceof HTMLVideoElement) {
+        let frame = 0;
+        const tick = () => { if (!source.paused && !source.ended) { draw(); frame = requestAnimationFrame(tick); } };
+        source.addEventListener("play", tick);
+        source.addEventListener("seeked", draw);
+        if (!source.paused) tick();
+        return () => { source.removeEventListener("play", tick); source.removeEventListener("seeked", draw); cancelAnimationFrame(frame); };
+      }
     } catch {
       errorTimer = window.setTimeout(() => setError("The preview could not be rendered. Try reducing the canvas size or reloading the image."), 0);
     }
@@ -509,17 +560,20 @@ export function FramecraftEditor() {
   const addImage = useCallback(async (file: File, target: ImageLayer) => {
     setError(null);
     setNotice(null);
-    if (!file.type.startsWith("image/") || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setError("Use a PNG, JPEG, or WebP image.");
+    const isVideo = target === "screenshot" && VIDEO_TYPES.includes(file.type);
+    if (!isVideo && !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setError("Choose a PNG, JPEG, WebP, MP4, or WebM file.");
       return;
     }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setError("This image is larger than 40 MB. Choose a smaller file.");
+    if (file.size > (isVideo ? MAX_VIDEO_BYTES : MAX_UPLOAD_BYTES)) {
+      setError(isVideo ? "This video is larger than 80 MB. Choose a smaller file." : "This image is larger than 40 MB. Choose a smaller file.");
       return;
     }
     setBusy("Loading image…");
     try {
-      const dimensions = await readImage(file);
+      const video = isVideo ? await loadVideo(file) : null;
+      const dimensions = video ? { width: video.width, height: video.height } : await readImage(file);
+      if (video) URL.revokeObjectURL(video.url);
       if (dimensions.width > MAX_SOURCE_DIMENSION || dimensions.height > MAX_SOURCE_DIMENSION || dimensions.width * dimensions.height > MAX_SOURCE_PIXELS) {
         throw new Error("This image has too many pixels to edit smoothly. Export or resize a smaller copy first.");
       }
@@ -528,7 +582,7 @@ export function FramecraftEditor() {
       try {
         await framecraftStorage.saveAsset(asset);
       } catch {
-        const sessionLimit = MAX_UPLOAD_BYTES * 2;
+        const sessionLimit = MAX_VIDEO_BYTES * 2;
         if (getVolatileAssetBytes(volatileAssetsRef.current) + file.size > sessionLimit) {
           throw new Error("Browser storage is unavailable and the session image limit has been reached. Download your project or reload before adding another image.");
         }
@@ -632,8 +686,8 @@ export function FramecraftEditor() {
   const openProject = async (file: File) => {
     setError(null);
     if (dirtyRef.current && !window.confirm("Replace the current composition with this project? Unsaved edits will be lost.")) return;
-    if (file.size > 80 * 1024 * 1024) {
-      setError("This project file is larger than 80 MB.");
+    if (file.size > 180 * 1024 * 1024) {
+      setError("This project file is larger than 180 MB.");
       return;
     }
     setBusy("Opening project…");
@@ -769,6 +823,22 @@ export function FramecraftEditor() {
     } catch (cause) {
       setError(imageStorageError(cause, "The template could not be deleted."));
     }
+  };
+
+  const exportVideo = async () => {
+    const id = composition.screenshot.assetId;
+    if (!id) return;
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setBusy("Rendering video?"); setError(null);
+    try {
+      const asset = await framecraftStorage.getAsset(id).catch(() => undefined) ?? volatileAssetsRef.current.get(id);
+      if (!asset) throw new Error("The source video is missing. Add it again.");
+      const blob = await exportStyledVideo({ blob: asset.blob, assetId: id, composition: compositionRef.current, images, bitsPerSecond: videoQuality === "high" ? 8_000_000 : videoQuality === "medium" ? 4_000_000 : 2_000_000, signal: controller.signal });
+      downloadBlob(blob, `framecraft-video.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+      setExportDialogOpen(false); setNotice("Video downloaded.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "The video could not be exported."); }
+    finally { exportAbortRef.current = null; setBusy(null); }
   };
 
   const exportImage = async () => {
@@ -1055,6 +1125,18 @@ export function FramecraftEditor() {
   };
 
   const sourceImage = composition.screenshot.assetId ? images.get(composition.screenshot.assetId) : undefined;
+  const sourceVideo = typeof HTMLVideoElement !== "undefined" && sourceImage?.image instanceof HTMLVideoElement ? sourceImage.image : null;
+  useEffect(() => {
+    if (!sourceVideo) return;
+    const update = () => { setVideoPlaying(!sourceVideo.paused && !sourceVideo.ended); setVideoTime(sourceVideo.currentTime); setVideoDuration(Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0); };
+    sourceVideo.addEventListener("timeupdate", update);
+    sourceVideo.addEventListener("durationchange", update);
+    sourceVideo.addEventListener("play", update);
+    sourceVideo.addEventListener("pause", update);
+    sourceVideo.addEventListener("ended", update);
+    update();
+    return () => { sourceVideo.pause(); ["timeupdate", "durationchange", "play", "pause", "ended"].forEach((event) => sourceVideo.removeEventListener(event, update)); };
+  }, [sourceVideo]);
   useEffect(() => {
     if (!sourceImage || !composition.screenshot.aspectLocked) return;
     const sourceAspect = sourceImage.width / sourceImage.height;
@@ -1189,7 +1271,7 @@ export function FramecraftEditor() {
 
   return (
     <div className="min-h-screen bg-background">
-      <input ref={fileScreenshotRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { loadFile(event.target.files?.[0], "screenshot"); event.currentTarget.value = ""; }} />
+      <input ref={fileScreenshotRef} type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm" className="sr-only" onChange={(event) => { loadFile(event.target.files?.[0], "screenshot"); event.currentTarget.value = ""; }} />
       <input ref={fileBackgroundRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { loadFile(event.target.files?.[0], "background"); event.currentTarget.value = ""; }} />
       <input ref={fileProjectRef} type="file" accept=".framecraft,application/json" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) void openProject(file); event.currentTarget.value = ""; }} />
 
@@ -1200,7 +1282,7 @@ export function FramecraftEditor() {
             <span className="h-5 w-px bg-border" aria-hidden="true" />
             <ToolBrandMark />
             <div className="min-w-0">
-              <div className="flex items-center gap-2"><h1 className="truncate text-sm font-semibold">Screenshot Styler</h1>{dirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" aria-label="Unsaved changes" />}</div>
+              <div className="flex items-center gap-2"><h1 className="truncate text-sm font-semibold">Framecraft</h1>{dirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" aria-label="Unsaved changes" />}</div>
             </div>
           </div>
           <div className="flex items-center gap-0.5 sm:gap-1">
@@ -1218,6 +1300,7 @@ export function FramecraftEditor() {
       <section ref={workspaceRef} className="relative flex min-h-[280px] flex-1 flex-col bg-workspace sm:min-h-[330px] md:min-w-0" aria-label="Composition workspace">
             <div className="flex h-11 shrink-0 items-center justify-between px-3 sm:px-5">
               <div className="flex items-center gap-1">
+              {sourceVideo && <><Button variant="outline" size="sm" onClick={() => { if (sourceVideo.paused) void sourceVideo.play().catch(() => setError("Could not play this video.")); else sourceVideo.pause(); }}>{videoPlaying ? "Pause" : "Play"}</Button><label className="sr-only" htmlFor="video-seek">Video position</label><input id="video-seek" className="w-20 accent-primary sm:w-32" type="range" min={0} max={videoDuration || 1} step={0.01} value={Math.min(videoTime, videoDuration || 1)} disabled={!videoDuration} onChange={(event) => { seekVideo(sourceVideo, Number(event.target.value)); }} /></>}
               <Button variant={!preview ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setCompare(false); setPreview(false); }}>Edit</Button>
               <Button variant={compare ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setCompare(true); setPreview(true); }}>Original</Button>
               <Button variant={preview && !compare ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setPreview(true); setCompare(false); }}>Finished</Button>
@@ -1258,7 +1341,7 @@ export function FramecraftEditor() {
                 />
                 {!composition.screenshot.assetId && !compare && !preview && (
                   <button type="button" onClick={() => fileScreenshotRef.current?.click()} className="absolute inset-0 m-auto flex h-12 w-fit items-center gap-2 rounded-[var(--radius-control)] bg-background/90 px-4 text-sm font-medium shadow-[var(--shadow-card)] ring-1 ring-border backdrop-blur-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                    <ImagePlus className="size-4 text-primary" /> Add screenshot
+                    <ImagePlus className="size-4 text-primary" /> Add image or video
                   </button>
                 )}
                 {compare && <span className="absolute left-3 top-3 rounded-[var(--radius-control)] bg-background/90 px-2.5 py-1 text-xs font-medium shadow-[var(--shadow-control)]">Original screenshot</span>}
@@ -1280,7 +1363,7 @@ export function FramecraftEditor() {
             }} className="min-h-0 flex-1 gap-0">
               <TabsList className="h-12 w-full justify-start rounded-none border-b border-border bg-transparent px-3 max-[360px]:px-1 sm:px-4">
                 <TabsTrigger value="background" className="min-w-0 flex-1 gap-1.5 px-2 text-xs max-[360px]:gap-0 max-[360px]:px-1"><Palette className="size-3.5 max-[360px]:hidden" /> Background</TabsTrigger>
-                <TabsTrigger value="screenshot" className="min-w-0 flex-1 gap-1.5 px-2 text-xs max-[360px]:gap-0 max-[360px]:px-1"><Crop className="size-3.5 max-[360px]:hidden" /> Screenshot</TabsTrigger>
+                <TabsTrigger value="screenshot" className="min-w-0 flex-1 gap-1.5 px-2 text-xs max-[360px]:gap-0 max-[360px]:px-1"><Crop className="size-3.5 max-[360px]:hidden" /> Media</TabsTrigger>
                 <TabsTrigger value="canvas" className="min-w-0 flex-1 gap-1.5 px-2 text-xs max-[360px]:gap-0 max-[360px]:px-1"><Maximize2 className="size-3.5 max-[360px]:hidden" /> Canvas</TabsTrigger>
               </TabsList>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -1339,16 +1422,16 @@ export function FramecraftEditor() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
+      <Dialog open={exportDialogOpen} onOpenChange={(open) => { if (!busy) setExportDialogOpen(open); }}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Export image</DialogTitle><DialogDescription>{composition.canvas.width * selectedExportScale} × {composition.canvas.height * selectedExportScale} pixels. The export is rendered locally in your browser.</DialogDescription></DialogHeader>
-          <div className="space-y-4">
-            <SelectField label="File format" value={exportFormat} options={[["png", "PNG · transparency supported"], ["jpeg", "JPEG · white background"]]} onChange={(value) => setExportFormat(value as "png" | "jpeg")} />
-            <SelectField label="Export resolution" value={String(selectedExportScale)} options={canExport2x ? [["1", "1× · canvas size"], ["2", "2× · double resolution"]] : [["1", "1× · canvas size"]]} onChange={(value) => setExportScale(value === "2" ? 2 : 1)} />
-            {!canExport2x && <p className="text-xs leading-5 text-muted-foreground">2× export is unavailable at this canvas size because it would exceed the 16-megapixel limit.</p>}
+          <DialogHeader><DialogTitle>Export {sourceVideo ? "video" : "image"}</DialogTitle><DialogDescription>{composition.canvas.width * (sourceVideo ? 1 : selectedExportScale)} &times; {composition.canvas.height * (sourceVideo ? 1 : selectedExportScale)} pixels. Your file is processed on this device.</DialogDescription></DialogHeader>
+          {sourceVideo ? <div className="space-y-4"><SelectField label="Video quality" value={videoQuality} options={[["high", "High"], ["medium", "Medium"], ["low", "Low"]]} onChange={setVideoQuality} /><p className="text-xs text-muted-foreground">Export runs in real time. Keep this tab visible until it finishes. The browser chooses WebM or MP4.</p></div> : <div className="space-y-4">
+            <SelectField label="File format" value={exportFormat} options={[["png", "PNG ? transparency supported"], ["jpeg", "JPEG ? white background"]]} onChange={(value) => setExportFormat(value as "png" | "jpeg")} />
+            <SelectField label="Export resolution" value={String(selectedExportScale)} options={canExport2x ? [["1", "1x - canvas size"], ["2", "2x - double resolution"]] : [["1", "1x - canvas size"]]} onChange={(value) => setExportScale(value === "2" ? 2 : 1)} />
+            {!canExport2x && <p className="text-xs leading-5 text-muted-foreground">2? export is unavailable at this canvas size because it would exceed the 16-megapixel limit.</p>}
             {exportFormat === "jpeg" && <RangeControl id="jpeg-quality" label="JPEG quality" value={jpegQuality} min={50} max={100} format={(n) => `${Math.round(n)}%`} onChange={setJpegQuality} onStart={() => {}} onEnd={() => {}} />}
-          </div>
-          <DialogFooter><Button variant="outline" onClick={() => setExportDialogOpen(false)}>Cancel</Button><Button disabled={busy !== null} onClick={() => void exportImage()}>{busy === "Rendering image…" ? <LoaderCircle className="animate-spin" /> : <ArrowDownToLine />} Download image</Button></DialogFooter>
+          </div>}
+          <DialogFooter><Button variant="outline" onClick={() => { if (exportAbortRef.current) exportAbortRef.current.abort(); else setExportDialogOpen(false); }}>Cancel</Button><Button disabled={busy !== null} onClick={() => void (sourceVideo ? exportVideo() : exportImage())}>{busy ? <LoaderCircle className="animate-spin" /> : <ArrowDownToLine />} Download {sourceVideo ? "video" : "image"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

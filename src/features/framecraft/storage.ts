@@ -88,8 +88,8 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
-  if (!/^data:image\/(png|jpeg|webp);base64,/i.test(dataUrl)) {
-    throw new Error("Project images must be embedded PNG, JPEG, or WebP data.");
+  if (!/^data:(image\/(png|jpeg|webp)|video\/(mp4|webm));base64,/i.test(dataUrl)) {
+    throw new Error("Project assets must be supported image or video data.");
   }
   const response = await fetch(dataUrl);
   if (!response.ok) throw new Error("Project image could not be restored.");

@@ -1,0 +1,35 @@
+﻿export const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
+export const VIDEO_TYPES = ["video/webm", "video/mp4"];
+
+export async function loadVideo(blob: Blob): Promise<{ video: HTMLVideoElement; url: string; width: number; height: number; duration: number }> {
+  const url = URL.createObjectURL(blob);
+  const video = document.createElement("video");
+  video.preload = "auto";
+  video.playsInline = true;
+  video.src = url;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("Video took too long to load.")), 15000);
+      video.onloadeddata = () => { clearTimeout(timer); resolve(); };
+      video.onerror = () => { clearTimeout(timer); reject(new Error("This video cannot be decoded by your browser.")); };
+    });
+    if (!video.videoWidth || !video.videoHeight) throw new Error("This video has no readable dimensions.");
+    return { video, url, width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+export function recorderMimeType(): string {
+  return ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
