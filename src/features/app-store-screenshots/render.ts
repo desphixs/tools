@@ -124,9 +124,9 @@ function drawTextElement(ctx: CanvasRenderingContext2D, text: string, font: stri
   return geometry;
 }
 
-function drawCopy(ctx: CanvasRenderingContext2D, project: GalleryProject, screen: GalleryScreen, canvasWidth: number, top: number, areaWidth: number, maxLines = 2) {
+function drawCopy(ctx: CanvasRenderingContext2D, project: GalleryProject, screen: GalleryScreen, canvasWidth: number, canvasHeight: number, top: number, areaWidth: number, maxLines = 2) {
   const style = resolveScreenStyle(project, screen);
-  const ratio = Math.min(canvasWidth, ctx.canvas.height) / 1179;
+  const ratio = Math.min(canvasWidth, canvasHeight) / 1179;
   const left = (canvasWidth - areaWidth) / 2;
   const titleSize = style.fontSize * ratio;
   const font = style.font === "serif" ? "Georgia, serif" : style.font === "mono" ? "ui-monospace, monospace" : "system-ui, sans-serif";
@@ -141,7 +141,7 @@ function drawCopy(ctx: CanvasRenderingContext2D, project: GalleryProject, screen
     width: titleWidth,
     height: Math.max(titleSize, title.lines.length * lineHeight),
   };
-  const titleElement = drawTextElement(ctx, style.title, font, style.textColor, style.alignment, titleSize, lineHeight, title.lines, areaWidth, titleRect, "headline", screen.elementTransforms?.headline, canvasWidth, ctx.canvas.height);
+  const titleElement = drawTextElement(ctx, style.title, font, style.textColor, style.alignment, titleSize, lineHeight, title.lines, areaWidth, titleRect, "headline", screen.elementTransforms?.headline, canvasWidth, canvasHeight);
   const subtitleSize = Math.max(18, titleSize * 0.37);
   const subtitleLineHeight = titleSize * 0.48;
   ctx.font = `400 ${subtitleSize}px ${font}`;
@@ -154,7 +154,7 @@ function drawCopy(ctx: CanvasRenderingContext2D, project: GalleryProject, screen
     width: subtitleWidth,
     height: Math.max(subtitleSize, subtitle.lines.length * subtitleLineHeight),
   };
-  const subtitleElement = drawTextElement(ctx, style.subtitle, font, style.textColor, style.alignment, subtitleSize, subtitleLineHeight, subtitle.lines, areaWidth, subtitleRect, "subtitle", screen.elementTransforms?.subtitle, canvasWidth, ctx.canvas.height);
+  const subtitleElement = drawTextElement(ctx, style.subtitle, font, style.textColor, style.alignment, subtitleSize, subtitleLineHeight, subtitle.lines, areaWidth, subtitleRect, "subtitle", screen.elementTransforms?.subtitle, canvasWidth, canvasHeight);
   return { overflow: title.overflow || subtitle.overflow, top: subtitleTop + subtitle.lines.length * subtitleLineHeight, elements: [titleElement, subtitleElement].filter((element): element is RenderedElement => !!element) };
 }
 
@@ -229,12 +229,12 @@ export function drawGalleryScreen(ctx: CanvasRenderingContext2D, project: Galler
     overlay.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = overlay; ctx.fillRect(0, 0, width, height * 0.48);
     drawDecoration(ctx, project, screen, width, height);
-    textResult = drawCopy(ctx, project, screen, width, copyTop, width * 0.82, 2);
+    textResult = drawCopy(ctx, project, screen, width, height, copyTop, width * 0.82, 2);
     elements.push(...textResult.elements);
   } else if (project.layout === "caption-led") {
     const margin = short * 0.075;
     const textAreaWidth = width - margin * 2;
-    textResult = drawCopy(ctx, project, screen, width, copyTop, textAreaWidth, 2);
+    textResult = drawCopy(ctx, project, screen, width, height, copyTop, textAreaWidth, 2);
     elements.push(...textResult.elements);
     const imageTop = Math.max(textResult.top + short * 0.055, height * (landscape ? 0.33 : 0.31));
     const imageRect = { x: short * 0.07, y: imageTop, width: width - short * 0.14, height: height - imageTop - short * 0.065 };
@@ -244,7 +244,7 @@ export function drawGalleryScreen(ctx: CanvasRenderingContext2D, project: Galler
   } else {
     const margin = short * 0.075;
     const textAreaWidth = width - margin * 2;
-    textResult = drawCopy(ctx, project, screen, width, copyTop, textAreaWidth, 2);
+    textResult = drawCopy(ctx, project, screen, width, height, copyTop, textAreaWidth, 2);
     const top = Math.max(textResult.top + short * 0.055, height * (landscape ? 0.35 : 0.31));
     const availableHeight = height - top - short * 0.045;
     const availableWidth = width * (isPhone ? 0.54 : 0.84);

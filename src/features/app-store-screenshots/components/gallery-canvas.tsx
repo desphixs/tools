@@ -159,8 +159,14 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
         centerY: Math.min(200, Math.max(-100, horizontal ? 50 : centerY)),
       };
     } else if (gesture.mode === "resize") {
-      const distance = Math.max(1, Math.hypot(event.clientX - gesture.centerScreenX, event.clientY - gesture.centerScreenY));
-      transform = { ...transform, scale: Math.min(3, Math.max(0.25, gesture.startTransform.scale * distance / gesture.startDistance)) };
+      const vectorX = gesture.startX - gesture.centerScreenX;
+      const vectorY = gesture.startY - gesture.centerScreenY;
+      const deltaX = event.clientX - gesture.startX;
+      const deltaY = event.clientY - gesture.startY;
+      const factor = 1 + (deltaX * vectorX + deltaY * vectorY) / (2 * gesture.startDistance ** 2);
+      const scale = Math.min(3, Math.max(0.25, gesture.startTransform.scale * factor));
+      const actualFactor = scale / gesture.startTransform.scale;
+      transform = { ...transform, scale, centerX: Math.min(200, Math.max(-100, gesture.startTransform.centerX + vectorX * (actualFactor - 1) / bounds.width * 100)), centerY: Math.min(200, Math.max(-100, gesture.startTransform.centerY + vectorY * (actualFactor - 1) / bounds.height * 100)) };
     } else {
       const angle = Math.atan2(event.clientY - gesture.centerScreenY, event.clientX - gesture.centerScreenX);
       const delta = (angle - gesture.startAngle) * 180 / Math.PI;
