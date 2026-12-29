@@ -1304,7 +1304,7 @@ export function FramecraftEditor() {
             <span className="h-5 w-px bg-border" aria-hidden="true" />
             <ToolBrandMark />
             <div className="min-w-0">
-              <div className="flex items-center gap-2"><h1 className="truncate text-sm font-semibold">Framecraft</h1>{dirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" aria-label="Unsaved changes" />}</div>
+              <div className="flex items-center gap-2"><h1 className="truncate text-sm font-semibold">Media Styler</h1>{dirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" aria-label="Unsaved changes" />}</div>
             </div>
           </div>
           <div className="flex items-center gap-0.5 sm:gap-1">

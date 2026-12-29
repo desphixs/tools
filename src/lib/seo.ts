@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { tools, type ToolCard } from "./tools";
+import { featuredTools, tools, type ToolCard } from "./tools";
 
 export const SITE_URL = "https://tools.desphixs.com";
 export const SITE_NAME = "Tools";
@@ -77,7 +77,7 @@ export const toolDirectoryStructuredData = {
   "@type": "ItemList",
   name: "Online creative tools",
   description: SITE_DESCRIPTION,
-  itemListElement: tools.filter((tool) => tool.status === "available").map((tool, index) => ({
+  itemListElement: featuredTools.map((tool, index) => ({
     "@type": "ListItem",
     position: index + 1,
     item: {

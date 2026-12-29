@@ -26,7 +26,7 @@ export type ToolCard = {
 export const tools: readonly ToolCard[] = [
   {
     id: "framecraft",
-    name: "Framecraft",
+    name: "Media Styler",
     description: "Style images and videos with backgrounds, borders, and shadows.",
     seoDescription: "Style images and videos with custom backgrounds, crop controls, borders, and shadows. Export locally from your browser.",
     keywords: ["screenshot editor", "screenshot styling", "product screenshot", "screenshot background", "image border", "image shadow"],
@@ -41,9 +41,9 @@ export const tools: readonly ToolCard[] = [
     id: "tab-recorder",
     name: "Screen Recorder",
     description: "Record a tab, window, or screen and choose your output size.",
-    seoDescription: "Record a browser tab, window, or screen locally, crop to your chosen size, and download or style your video in Framecraft.",
+    seoDescription: "Record a browser tab, window, or screen locally, crop to your chosen size, and download or style your video in Media Styler.",
     keywords: ["browser tab recorder", "screen recorder", "window recorder", "video capture"],
-    features: ["Tab, window, or screen recording", "Custom output size", "Optional shared audio", "Download or style in Framecraft"],
+    features: ["Tab, window, or screen recording", "Custom output size", "Optional shared audio", "Download or style in Media Styler"],
     href: "/tools/tab-recorder",
     category: "Video",
     icon: Film,
@@ -118,3 +118,7 @@ export const tools: readonly ToolCard[] = [
 ];
 
 export type Tool = ToolCard;
+
+const featuredToolIds = new Set(["framecraft", "tab-recorder", "device-mockups"]);
+export const featuredTools = tools.filter((tool) => featuredToolIds.has(tool.id));
+export const moreTools = tools.filter((tool) => !featuredToolIds.has(tool.id));

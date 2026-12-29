@@ -134,7 +134,7 @@ export function TabRecorder() {
     setBusy(true); setError("");
     try {
       const draft = await framecraftStorage.getDraft();
-      if (draft && !window.confirm("Opening this recording will replace your Framecraft recovery draft. Continue?")) return;
+      if (draft && !window.confirm("Opening this recording will replace your Media Styler recovery draft. Continue?")) return;
       const source = await loadVideo(result); URL.revokeObjectURL(source.url);
       const outputCrop = fullSource ? fullSourceCrop(source.width, source.height) : crop;
       const positioned = positionedClips(clips);
@@ -167,7 +167,7 @@ export function TabRecorder() {
       sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ id, crop: outputCrop }));
       if (draft) await framecraftStorage.clearDraft();
       router.push("/tools/framecraft");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the recording in Framecraft. Download it and try importing it instead."); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the recording in Media Styler. Download it and try importing it instead."); }
     finally { abortRef.current = null; setBusy(false); }
   };
 
@@ -203,7 +203,7 @@ export function TabRecorder() {
               <Button className="w-full justify-start" size="sm" variant="ghost" onClick={() => { setDownloadMenuOpen(false); downloadBlob(result, "screen-original." + (result.type.includes("mp4") ? "mp4" : "webm")); }} disabled={busy}>Download original</Button>
             </PopoverContent>
           </Popover>
-          <Button size="sm" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Framecraft</Button>
+          <Button size="sm" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Media Styler</Button>
         </>}
         {busy && <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}
       </div>
