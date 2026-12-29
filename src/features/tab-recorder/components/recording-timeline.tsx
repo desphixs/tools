@@ -174,7 +174,9 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     if (index < 0) return;
     const at = index ? items[index - 1].at + items[index - 1].end - items[index - 1].start : 0;
     if (Math.abs(items[index].at - at) < 0.001) return;
-    apply(items.map((clip, i) => ({ ...clip, at: i === index ? at : clip.at, timelineEnd: duration })));
+    const newEnd = index === items.length - 1 && Math.abs(items[index].at + items[index].end - items[index].start - duration) < 0.001
+      ? at + items[index].end - items[index].start : duration;
+    apply(items.map((clip, i) => ({ ...clip, at: i === index ? at : clip.at, timelineEnd: newEnd })));
     setMessage("Clip joined to the left.");
   };
   const trimToPlayhead = (edge: "start" | "end") => {
@@ -262,7 +264,17 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     onChange(next);
   };
   const endDrag = () => {
-    if (drag.current?.changed) { setPast((history) => [...history.slice(-49), drag.current!.original]); setFuture([]); }
+    const state = drag.current;
+    if (state?.changed) {
+      setPast((history) => [...history.slice(-49), state.original]); setFuture([]);
+      const lastBefore = state.original.at(-1);
+      const lastAfter = items.at(-1);
+      if (state.kind === "move" && lastBefore?.id === state.id && lastAfter?.id === state.id &&
+        Math.abs(lastBefore.at + lastBefore.end - lastBefore.start - duration) < 0.001 && lastAfter.at < lastBefore.at) {
+        const newEnd = lastAfter.at + lastAfter.end - lastAfter.start;
+        onChange(items.map((clip) => ({ ...clip, timelineEnd: newEnd })));
+      }
+    }
     drag.current = null;
   };
   const step = duration / (zoom >= 4 ? 20 : zoom >= 2 ? 10 : 5);
