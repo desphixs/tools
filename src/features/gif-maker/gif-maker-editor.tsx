@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DragDropProvider } from "@dnd-kit/react";
@@ -150,14 +149,14 @@ function SortableImageFrameRow({
         >
           <GripVertical aria-hidden="true" />
         </Button>
+        <span className="text-xs text-muted-foreground">Position</span>
         <select
           aria-label={`Move ${image.file.name} to position`}
           title="Move to position"
           value={index}
           onChange={(event) => onMoveTo(Number(event.currentTarget.value))}
           disabled={disabled}
-          tabIndex={-1}
-          className="sr-only"
+          className="h-10 w-16 rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
         >
           {Array.from({ length: count }, (_, position) => (
             <option key={position} value={position}>{position + 1}</option>
@@ -538,7 +537,7 @@ export function GifMakerEditor() {
   }, [generated, mode, video]);
 
   const shownImage = images[selectedFrame] ?? images[0] ?? null;
-  const stageStyle = { aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}` };
+  const stageStyle = { aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}`, width: `min(100%, calc(55dvh * ${outputDimensions.width / outputDimensions.height}))` };
   const sourceFit = settings.aspect === "original" ? "contain" : settings.fit;
   const hasSource = mode === "video" ? Boolean(video) : images.length > 0;
 
@@ -605,7 +604,7 @@ export function GifMakerEditor() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
-                  <div className="mx-auto flex w-full max-w-3xl items-center justify-center overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white shadow-[var(--shadow-control)]" style={stageStyle}>
+                  <div className="mx-auto flex max-w-3xl items-center justify-center overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
                     {mode === "video" && video ? (
                       <video
                         key={video.url}
@@ -653,7 +652,7 @@ export function GifMakerEditor() {
                     <div className="flex items-center gap-2">
                       {mode === "video" && <Button variant="outline" size="sm" onClick={() => videoInputRef.current?.click()} disabled={busy || preparingSources}>Replace</Button>}
                       {mode === "images" && <Button variant="outline" size="sm" onClick={() => imageInputRef.current?.click()} disabled={busy || preparingSources}>Replace images</Button>}
-                      <Button variant="ghost" size="icon-sm" aria-label="Clear source" title="Clear source" onClick={clearCurrentSource} disabled={busy || preparingSources}><Trash2 /></Button>
+                      <Button variant="ghost" size="sm" onClick={clearCurrentSource} disabled={busy || preparingSources}><Trash2 data-icon="inline-start" /> Clear</Button>
                     </div>
                   )}
                 </div>
@@ -682,7 +681,7 @@ export function GifMakerEditor() {
             {generated && (
               <Card>
                 <CardHeader className="gap-1 border-b border-border/70 pb-4">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <CardTitle>Generated GIF</CardTitle>
                       <CardDescription className="mt-1">{generated.dimensions.width} × {generated.dimensions.height} · {generated.frames} frames · {formatBytes(generated.size)}</CardDescription>
@@ -699,13 +698,14 @@ export function GifMakerEditor() {
             )}
           </div>
 
-          <div data-gif-settings-sidebar className="space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
+          <div data-gif-settings-sidebar className="space-y-4">
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle>GIF settings</CardTitle>
-                <CardDescription>Choose a source and set the timing and output.</CardDescription>
+                <CardTitle>Edit GIF</CardTitle>
+                <CardDescription>Adjust the timing and output for your GIF.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
+                {preparingSources && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading media…</p>}
                 <Tabs value={mode} onValueChange={onModeChange}>
                   <TabsList className="grid h-10 w-full grid-cols-2">
                     <TabsTrigger value="video" disabled={busy || preparingSources}><FileVideo data-icon="inline-start" /> From video</TabsTrigger>
@@ -725,7 +725,6 @@ export function GifMakerEditor() {
                             <FileVideo className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                             <div className="min-w-0"><p className="truncate text-sm font-medium">{video.file.name}</p><p className="text-xs text-muted-foreground">{formatDuration(video.duration)} · {formatBytes(video.file.size)}</p></div>
                           </div>
-                          <Button variant="ghost" size="icon-sm" aria-label="Remove video" onClick={clearCurrentSource} disabled={busy}><X /></Button>
                         </div>
                         <div className="space-y-3 rounded-[var(--radius-control)] border border-border p-3">
                           <div className="flex items-center justify-between"><p className="text-sm font-medium">Clip range</p><span className="text-xs text-muted-foreground">Up to {MAX_VIDEO_CLIP_SECONDS}s</span></div>
@@ -755,7 +754,6 @@ export function GifMakerEditor() {
                       </button>
                     ) : (
                       <div className="space-y-3">
-                        <Button variant="outline" className="w-full" onClick={() => imageInputRef.current?.click()} disabled={busy || preparingSources}><Plus data-icon="inline-start" /> Replace image sequence</Button>
                         <DragDropProvider onDragEnd={handleImageDragEnd}>
                           <div className="space-y-2 pr-1" role="list" aria-label="Image frame order">
                             {images.map((image, index) => (
@@ -770,7 +768,7 @@ export function GifMakerEditor() {
                             ))}
                           </div>
                         </DragDropProvider>
-                        <p className="text-xs text-muted-foreground">Drag a frame by its grip, or choose a position.</p>
+                        <p className="text-xs text-muted-foreground">Drag a frame or choose its position.</p>
                         <Field label="Duration per image" hint={`${settings.frameDuration} ms`}>
                           <div className="flex items-center gap-3">
                             <input aria-label="Duration per image" type="range" min={MIN_FRAME_DURATION} max={2_000} step={50} value={settings.frameDuration} onChange={(event) => updateSettings({ frameDuration: Number(event.target.value) })} className={rangeClassName} disabled={busy} />
@@ -798,6 +796,9 @@ export function GifMakerEditor() {
                         </select>
                       </Field>
                     )}
+                    <details className="rounded-[var(--radius-control)] border border-border">
+                      <summary className="cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">More output settings</summary>
+                      <div className="space-y-3 border-t border-border p-3">
                     <Field label="Maximum size" hint="No upscaling">
                       <select aria-label="Maximum output size" value={settings.outputSize} onChange={(event) => updateSettings({ outputSize: Number(event.target.value) as GifSettings["outputSize"] })} className={selectClassName} disabled={busy}>
                         <option value={320}>Small · 320 px</option><option value={480}>Medium · 480 px</option><option value={MAX_OUTPUT_DIMENSION}>Large · {MAX_OUTPUT_DIMENSION} px</option>
@@ -808,6 +809,8 @@ export function GifMakerEditor() {
                       <input type="checkbox" checked={settings.loop} onChange={(event) => updateSettings({ loop: event.target.checked })} className="size-4 accent-primary" disabled={busy} />
                     </label>
                     <p className="text-xs text-muted-foreground">GIF uses up to 256 colors per frame. Transparent areas are filled with white.</p>
+                      </div>
+                    </details>
                   </div>
                 </div>
 
@@ -817,7 +820,7 @@ export function GifMakerEditor() {
                 <div className="hidden lg:block">
                   {busy ? (
                     <div className="space-y-3 rounded-[var(--radius-control)] border border-border bg-muted/30 p-3" role="status" aria-live="polite">
-                      <div className="flex items-center gap-2 text-sm font-medium"><LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" />{status || "Creating GIF…"}</div>
+                      <div className="flex items-center gap-2 text-sm font-medium"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />{status || "Creating GIF…"}</div>
                       {progress !== null && <div className="space-y-1"><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div><p className="text-right text-xs text-muted-foreground">{progress}%</p></div>}
                       <Button variant="outline" className="w-full" onClick={cancelExport}>Cancel</Button>
                     </div>
@@ -845,7 +848,7 @@ export function GifMakerEditor() {
         <div className="mx-auto flex w-full max-w-xl items-center gap-3">
           {busy ? (
             <div className="flex min-w-0 flex-1 items-center gap-3" role="status" aria-live="polite">
-              <LoaderCircle className="size-4 shrink-0 animate-spin text-primary" aria-hidden="true" />
+              <LoaderCircle className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{status || "Creating GIF…"}</p>
                 {progress !== null && <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div>}
