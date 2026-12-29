@@ -75,6 +75,7 @@ export const catalogEntries: MockupTemplate[] = [
   },
   {
     id: "tablet-isolated-01", version: 1, name: "Portrait tablet", category: "tablet", orientation: "portrait",
+    supportsBackground: true,
     description: "An isolated portrait tablet on a neutral background.", tags: ["clean", "front", "light"],
     license: "Generated for this application; distribution and user exports permitted.",
     previewSrc: "/mockups/tablet-isolated-01/preview.webp", sceneSrc: "/mockups/tablet-isolated-01/scene.webp",
@@ -84,6 +85,7 @@ export const catalogEntries: MockupTemplate[] = [
   },
   {
     id: "phone-isolated-01", version: 1, name: "Landscape phone", category: "phone", orientation: "landscape",
+    supportsBackground: true,
     description: "An isolated landscape phone on a neutral background.", tags: ["clean", "front", "dark"],
     license: "Generated for this application; distribution and user exports permitted.",
     previewSrc: "/mockups/phone-isolated-01/preview.webp", sceneSrc: "/mockups/phone-isolated-01/scene.webp",

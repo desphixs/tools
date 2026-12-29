@@ -244,6 +244,7 @@ export function renderMockup(
   showGuide = true,
   outputScale: number = 1,
   layers: MockupLayers = {},
+  transparentScene = false,
 ) {
   const width = Math.max(1, Math.round(template.sceneWidth * outputScale));
   const height = Math.max(1, Math.round(template.sceneHeight * outputScale));
@@ -251,12 +252,13 @@ export function renderMockup(
     canvas.width = width;
     canvas.height = height;
   }
-  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: false });
+  const ctx = canvas.getContext("2d", { alpha: true, willReadFrequently: false });
   if (!ctx) throw new Error("Canvas rendering is not available in this browser.");
   ctx.clearRect(0, 0, width, height);
-  // Isolated scene assets may have alpha; use a neutral matte until background editing is available.
-  ctx.fillStyle = "#f4f4f2";
-  ctx.fillRect(0, 0, width, height);
+  if (!transparentScene) {
+    ctx.fillStyle = "#f4f4f2";
+    ctx.fillRect(0, 0, width, height);
+  }
   ctx.drawImage(scene.image, 0, 0, width, height);
   if (screenshot) {
     warpIntoScene(ctx, screenshot, template, composition, layers.screenMask);

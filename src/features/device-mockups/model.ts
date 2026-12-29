@@ -24,6 +24,8 @@ export type MockupTemplate = {
   foregroundSrc?: string;
   screenMaskInvert?: boolean;
   foregroundOpacity?: number;
+  /** Scene contains an isolated device on transparency, suitable for a new background. */
+  supportsBackground?: boolean;
 };
 
 export type MockupComposition = {
@@ -39,6 +41,18 @@ export type MockupComposition = {
   reflection?: number;
   brightness?: number;
   colorBlend?: number;
+  backgroundMode?: "solid" | "gradient" | "transparent";
+  backgroundColor?: string;
+  backgroundEndColor?: string;
+  backgroundShadow?: boolean;
+  outputPreset?: "scene" | "square" | "story" | "presentation" | "website" | "custom";
+  outputWidth?: number;
+  outputHeight?: number;
+  outputFit?: "contain" | "cover";
+  outputPanX?: number;
+  outputPanY?: number;
+  outputFormat?: "image/png" | "image/jpeg";
+  jpegQuality?: number;
 };
 
 export type MockupAsset = {
@@ -85,7 +99,24 @@ export function createDefaultComposition(): MockupComposition {
     reflection: 0,
     brightness: 0,
     colorBlend: 0,
+    backgroundMode: "solid",
+    backgroundColor: "#f4f4f2",
+    backgroundEndColor: "#dce7e3",
+    backgroundShadow: false,
+    outputPreset: "scene",
+    outputWidth: 1920,
+    outputHeight: 1080,
+    outputFit: "contain",
+    outputPanX: 0,
+    outputPanY: 0,
+    outputFormat: "image/png",
+    jpegQuality: 0.92,
   };
+}
+
+/** Version 1 projects and drafts predate these optional settings. */
+export function normalizeComposition(value: MockupComposition): MockupComposition {
+  return { ...createDefaultComposition(), ...value };
 }
 
 export function validateComposition(value: unknown): value is MockupComposition {
@@ -106,7 +137,19 @@ export function validateComposition(value: unknown): value is MockupComposition 
     [1, 2].includes(composition.outputScale ?? 0) &&
     (composition.reflection === undefined || (Number.isFinite(composition.reflection) && composition.reflection >= 0 && composition.reflection <= 1)) &&
     (composition.brightness === undefined || (Number.isFinite(composition.brightness) && composition.brightness >= -1 && composition.brightness <= 1)) &&
-    (composition.colorBlend === undefined || (Number.isFinite(composition.colorBlend) && composition.colorBlend >= 0 && composition.colorBlend <= 1));
+    (composition.colorBlend === undefined || (Number.isFinite(composition.colorBlend) && composition.colorBlend >= 0 && composition.colorBlend <= 1)) &&
+    (composition.backgroundMode === undefined || ["solid", "gradient", "transparent"].includes(composition.backgroundMode)) &&
+    (composition.backgroundColor === undefined || /^#[0-9a-f]{6}$/i.test(composition.backgroundColor)) &&
+    (composition.backgroundEndColor === undefined || /^#[0-9a-f]{6}$/i.test(composition.backgroundEndColor)) &&
+    (composition.backgroundShadow === undefined || typeof composition.backgroundShadow === "boolean") &&
+    (composition.outputPreset === undefined || ["scene", "square", "story", "presentation", "website", "custom"].includes(composition.outputPreset)) &&
+    (composition.outputWidth === undefined || (Number.isInteger(composition.outputWidth) && composition.outputWidth >= 1 && composition.outputWidth <= 4096)) &&
+    (composition.outputHeight === undefined || (Number.isInteger(composition.outputHeight) && composition.outputHeight >= 1 && composition.outputHeight <= 4096)) &&
+    (composition.outputFit === undefined || ["contain", "cover"].includes(composition.outputFit)) &&
+    (composition.outputPanX === undefined || (Number.isFinite(composition.outputPanX) && Math.abs(composition.outputPanX) <= 100)) &&
+    (composition.outputPanY === undefined || (Number.isFinite(composition.outputPanY) && Math.abs(composition.outputPanY) <= 100)) &&
+    (composition.outputFormat === undefined || ["image/png", "image/jpeg"].includes(composition.outputFormat)) &&
+    (composition.jpegQuality === undefined || (Number.isFinite(composition.jpegQuality) && composition.jpegQuality >= 0.5 && composition.jpegQuality <= 1));
 }
 
 export function validateMockupAsset(value: unknown): value is MockupAsset {

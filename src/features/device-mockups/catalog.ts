@@ -54,6 +54,7 @@ export function validateTemplate(template: MockupTemplate) {
     (!template.foregroundSrc || validAssetSource(template.foregroundSrc)) &&
     (template.screenMaskInvert === undefined || typeof template.screenMaskInvert === "boolean") &&
     (template.foregroundOpacity === undefined || (Number.isFinite(template.foregroundOpacity) && template.foregroundOpacity >= 0 && template.foregroundOpacity <= 1)) &&
+    (template.supportsBackground === undefined || typeof template.supportsBackground === "boolean") &&
     Number.isInteger(template.sceneWidth) && template.sceneWidth > 0 &&
     Number.isInteger(template.sceneHeight) && template.sceneHeight > 0 &&
     Number.isFinite(template.screenAspectRatio) && template.screenAspectRatio > 0 &&
