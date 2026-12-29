@@ -12,13 +12,13 @@ const catalogEntries: MockupTemplate[] = [
     sceneWidth: 1536,
     sceneHeight: 1024,
     screenCorners: [
-      { x: 0.219, y: 0.139 },
-      { x: 0.777, y: 0.139 },
-      { x: 0.777, y: 0.635 },
-      { x: 0.219, y: 0.635 },
+      { x: 0.2194, y: 0.1387 },
+      { x: 0.7773, y: 0.1387 },
+      { x: 0.7773, y: 0.6338 },
+      { x: 0.2194, y: 0.6338 },
     ],
     screenAspectRatio: 1.69,
-    screenCornerRadius: 0.02,
+    screenCornerRadius: 0,
   },
   {
     id: "monitor-room-01",
@@ -31,13 +31,13 @@ const catalogEntries: MockupTemplate[] = [
     sceneWidth: 1536,
     sceneHeight: 1024,
     screenCorners: [
-      { x: 0.165, y: 0.072 },
-      { x: 0.824, y: 0.132 },
-      { x: 0.829, y: 0.679 },
-      { x: 0.169, y: 0.728 },
+      { x: 0.1654, y: 0.0713 },
+      { x: 0.8177, y: 0.1484 },
+      { x: 0.8255, y: 0.6758 },
+      { x: 0.1758, y: 0.7275 },
     ],
     screenAspectRatio: 1.66,
-    screenCornerRadius: 0.014,
+    screenCornerRadius: 0,
   },
 ];
 
@@ -83,9 +83,11 @@ function validAssetSource(source: string) {
   }
 }
 
-function validateTemplate(template: MockupTemplate) {
+export function validateTemplate(template: MockupTemplate) {
   return Boolean(template.id && /^[a-z0-9-]+$/.test(template.id) && template.version > 0 && template.name &&
     validAssetSource(template.previewSrc) && validAssetSource(template.sceneSrc) &&
+    (!template.screenMaskSrc || validAssetSource(template.screenMaskSrc)) &&
+    (!template.foregroundSrc || validAssetSource(template.foregroundSrc)) &&
     Number.isInteger(template.sceneWidth) && template.sceneWidth > 0 &&
     Number.isInteger(template.sceneHeight) && template.sceneHeight > 0 &&
     Number.isFinite(template.screenAspectRatio) && template.screenAspectRatio > 0 &&

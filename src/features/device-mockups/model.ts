@@ -16,6 +16,9 @@ export type MockupTemplate = {
   screenCorners: [NormalizedPoint, NormalizedPoint, NormalizedPoint, NormalizedPoint];
   screenAspectRatio: number;
   screenCornerRadius: number;
+  /** Alpha mask in screen coordinates and foreground image in scene coordinates. */
+  screenMaskSrc?: string;
+  foregroundSrc?: string;
 };
 
 export type MockupComposition = {
@@ -28,6 +31,9 @@ export type MockupComposition = {
   panX: number;
   panY: number;
   outputScale: 1 | 2;
+  reflection?: number;
+  brightness?: number;
+  colorBlend?: number;
 };
 
 export type MockupAsset = {
@@ -71,6 +77,9 @@ export function createDefaultComposition(): MockupComposition {
     panX: 0,
     panY: 0,
     outputScale: 1,
+    reflection: 0,
+    brightness: 0,
+    colorBlend: 0,
   };
 }
 
@@ -89,7 +98,10 @@ export function validateComposition(value: unknown): value is MockupComposition 
     Number.isFinite(composition.zoom) && composition.zoom! >= 1 && composition.zoom! <= 3 &&
     Number.isFinite(composition.panX) && composition.panX! >= -100 && composition.panX! <= 100 &&
     Number.isFinite(composition.panY) && composition.panY! >= -100 && composition.panY! <= 100 &&
-    [1, 2].includes(composition.outputScale ?? 0);
+    [1, 2].includes(composition.outputScale ?? 0) &&
+    (composition.reflection === undefined || (Number.isFinite(composition.reflection) && composition.reflection >= 0 && composition.reflection <= 1)) &&
+    (composition.brightness === undefined || (Number.isFinite(composition.brightness) && composition.brightness >= -1 && composition.brightness <= 1)) &&
+    (composition.colorBlend === undefined || (Number.isFinite(composition.colorBlend) && composition.colorBlend >= 0 && composition.colorBlend <= 1));
 }
 
 export function validateMockupAsset(value: unknown): value is MockupAsset {

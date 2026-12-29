@@ -6,6 +6,11 @@ export type LoadedMockupImage = {
   height: number;
 };
 
+export type MockupLayers = {
+  screenMask?: LoadedMockupImage;
+  foreground?: LoadedMockupImage;
+};
+
 export function loadMockupImage(src: string): Promise<LoadedMockupImage> {
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -85,7 +90,7 @@ function sampleBilinear(source: Uint8ClampedArray, width: number, height: number
     : 0;
 }
 
-function makeScreenSource(image: LoadedMockupImage, template: MockupTemplate, composition: MockupComposition, width: number, height: number) {
+function makeScreenSource(image: LoadedMockupImage, template: MockupTemplate, composition: MockupComposition, width: number, height: number, mask?: LoadedMockupImage) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, width);
   canvas.height = Math.max(1, height);
@@ -116,18 +121,40 @@ function makeScreenSource(image: LoadedMockupImage, template: MockupTemplate, co
   const x = (canvas.width - drawWidth) / 2 + (composition.panX / 100) * canvas.width;
   const y = (canvas.height - drawHeight) / 2 + (composition.panY / 100) * canvas.height;
   context.drawImage(image.image, x, y, drawWidth, drawHeight);
+  const brightness = composition.brightness ?? 0;
+  if (brightness !== 0) {
+    context.fillStyle = brightness > 0 ? `rgba(255,255,255,${brightness * 0.25})` : `rgba(0,0,0,${-brightness * 0.25})`;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  if (composition.colorBlend) {
+    context.fillStyle = `rgba(170,145,125,${composition.colorBlend * 0.2})`;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  if (composition.reflection) {
+    const reflection = context.createLinearGradient(0, 0, canvas.width, canvas.height);
+    reflection.addColorStop(0, `rgba(255,255,255,${composition.reflection * 0.22})`);
+    reflection.addColorStop(0.45, `rgba(255,255,255,${composition.reflection * 0.03})`);
+    reflection.addColorStop(1, "rgba(255,255,255,0)");
+    context.fillStyle = reflection;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
   context.restore();
+  if (mask) {
+    context.globalCompositeOperation = "destination-in";
+    context.drawImage(mask.image, 0, 0, canvas.width, canvas.height);
+    context.globalCompositeOperation = "source-over";
+  }
   return canvas;
 }
 
-function warpIntoScene(ctx: CanvasRenderingContext2D, image: LoadedMockupImage, template: MockupTemplate, composition: MockupComposition) {
+function warpIntoScene(ctx: CanvasRenderingContext2D, image: LoadedMockupImage, template: MockupTemplate, composition: MockupComposition, mask?: LoadedMockupImage) {
   const destination = template.screenCorners.map((point) => [point.x * ctx.canvas.width, point.y * ctx.canvas.height] as [number, number]);
   const [topLeft, topRight, bottomRight, bottomLeft] = destination;
   const topWidth = Math.hypot(topRight[0] - topLeft[0], topRight[1] - topLeft[1]);
   const bottomWidth = Math.hypot(bottomRight[0] - bottomLeft[0], bottomRight[1] - bottomLeft[1]);
   const sourceWidth = Math.max(1, Math.round((topWidth + bottomWidth) / 2));
   const sourceHeight = Math.max(1, Math.round(sourceWidth / template.screenAspectRatio));
-  const source = makeScreenSource(image, template, composition, sourceWidth, sourceHeight);
+  const source = makeScreenSource(image, template, composition, sourceWidth, sourceHeight, mask);
   const sourceContext = source.getContext("2d", { willReadFrequently: true });
   if (!sourceContext) throw new Error("Image rendering is not available in this browser.");
 
@@ -155,9 +182,29 @@ function warpIntoScene(ctx: CanvasRenderingContext2D, image: LoadedMockupImage, 
       if (Math.abs(denominator) < 1e-10) continue;
       const sourceX = (inverse[0] * px + inverse[1] * py + inverse[2]) / denominator;
       const sourceY = (inverse[3] * px + inverse[4] * py + inverse[5]) / denominator;
-      if (sourceX < 0 || sourceY < 0 || sourceX >= sourceWidth || sourceY >= sourceHeight) continue;
       const offset = ((y - minY) * (maxX - minX) + x - minX) * 4;
-      sampleBilinear(sourcePixels, sourceWidth, sourceHeight, sourceX, sourceY, output, offset);
+      // Estimate coverage at the boundary so perspective edges do not become hard stair-steps.
+      const edge = sourceX < 2 || sourceY < 2 || sourceX >= sourceWidth - 2 || sourceY >= sourceHeight - 2;
+      if (!edge) {
+        sampleBilinear(sourcePixels, sourceWidth, sourceHeight, sourceX, sourceY, output, offset);
+        continue;
+      }
+      let coverage = 0;
+      let sx = 0;
+      let sy = 0;
+      for (const dy of [0.25, 0.75]) for (const dx of [0.25, 0.75]) {
+        const sampleX = x + dx;
+        const sampleY = y + dy;
+        const divisor = inverse[6] * sampleX + inverse[7] * sampleY + inverse[8];
+        if (Math.abs(divisor) < 1e-10) continue;
+        const u = (inverse[0] * sampleX + inverse[1] * sampleY + inverse[2]) / divisor;
+        const v = (inverse[3] * sampleX + inverse[4] * sampleY + inverse[5]) / divisor;
+        if (u >= 0 && v >= 0 && u < sourceWidth && v < sourceHeight) { coverage += 1; sx += u; sy += v; }
+      }
+      if (coverage) {
+        sampleBilinear(sourcePixels, sourceWidth, sourceHeight, Math.min(sourceWidth - 1, sx / coverage), Math.min(sourceHeight - 1, sy / coverage), output, offset);
+        output[offset + 3] *= coverage / 4;
+      }
     }
   }
   warpedContext.putImageData(warped, 0, 0);
@@ -192,6 +239,7 @@ export function renderMockup(
   composition: MockupComposition,
   showGuide = true,
   outputScale: number = 1,
+  layers: MockupLayers = {},
 ) {
   const width = Math.max(1, Math.round(template.sceneWidth * outputScale));
   const height = Math.max(1, Math.round(template.sceneHeight * outputScale));
@@ -204,7 +252,8 @@ export function renderMockup(
   ctx.clearRect(0, 0, width, height);
   ctx.drawImage(scene.image, 0, 0, width, height);
   if (screenshot) {
-    warpIntoScene(ctx, screenshot, template, composition);
+    warpIntoScene(ctx, screenshot, template, composition, layers.screenMask);
+    if (layers.foreground) ctx.drawImage(layers.foreground.image, 0, 0, width, height);
   }
   if (showGuide) screenGuide(ctx, template);
 }
