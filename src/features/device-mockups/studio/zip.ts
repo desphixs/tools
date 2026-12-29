@@ -1,5 +1,5 @@
 /** Uncompressed ZIP writer: preserves successful PNGs without another dependency. */
-export async function makeZip(files: { name: string; blob: Blob }[]): Promise<Blob> {
+export async function makeZip(files: { name: string; blob: Blob }[], isCancelled: () => boolean = () => false): Promise<Blob> {
   const encoder = new TextEncoder();
   const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const local: BlobPart[] = [];
@@ -7,10 +7,14 @@ export async function makeZip(files: { name: string; blob: Blob }[]): Promise<Bl
   let offset = 0;
   let directorySize = 0;
   for (const file of files) {
+    if (isCancelled()) throw new DOMException("Export cancelled.", "AbortError");
     const name = encoder.encode(file.name.replace(/[^a-z0-9._-]/gi, "-"));
     const bytes = new Uint8Array(await file.blob.arrayBuffer());
     let crc = 0xffffffff;
-    for (const byte of bytes) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
+    for (let index = 0; index < bytes.length; index += 1) {
+      crc = table[(crc ^ bytes[index]) & 255] ^ (crc >>> 8);
+      if (index > 0 && index % (1024 * 1024) === 0) { await new Promise<void>((resolve) => setTimeout(resolve, 0)); if (isCancelled()) throw new DOMException("Export cancelled.", "AbortError"); }
+    }
     crc = (crc ^ 0xffffffff) >>> 0;
     const header = new Uint8Array(30 + name.length);
     const h = new DataView(header.buffer);
@@ -22,6 +26,7 @@ export async function makeZip(files: { name: string; blob: Blob }[]): Promise<Bl
     offset += header.length + bytes.length; directorySize += entry.length;
   }
   const end = new Uint8Array(22);
+  if (isCancelled()) throw new DOMException("Export cancelled.", "AbortError");
   const view = new DataView(end.buffer);
   view.setUint32(0, 0x06054b50, true); view.setUint16(8, files.length, true); view.setUint16(10, files.length, true); view.setUint32(12, directorySize, true); view.setUint32(16, offset, true);
   return new Blob([...local, ...central, end], { type: "application/zip" });

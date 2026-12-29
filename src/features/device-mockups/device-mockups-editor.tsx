@@ -51,6 +51,7 @@ import { sameEmbeddedTemplate, validateEmbeddedTemplate } from "./project-templa
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
 import { loadMockupImage, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 import { SocialTransferBanner } from "./social-transfer-banner";
+import { mockupResolution } from "./resolution";
 
 type EditorSnapshot = { composition: MockupComposition; asset: MockupAsset | null };
 
@@ -187,6 +188,7 @@ export function DeviceMockupsEditor() {
   const selectedTemplate = templates.find((template) => template.id === composition.templateId && template.version === composition.templateVersion) ?? null;
   const panLimits = selectedTemplate && asset ? cropLimits(selectedTemplate, asset, composition) : { x: 100, y: 100 };
   const dimensions = selectedTemplate ? outputSize(selectedTemplate, composition) : null;
+  const resolution = selectedTemplate && asset ? mockupResolution(selectedTemplate, asset, composition) : null;
 
 
   const setSavedState = useCallback((next: MockupComposition, nextAsset: MockupAsset | null, markDirty: boolean) => {
@@ -1005,6 +1007,7 @@ export function DeviceMockupsEditor() {
             <DialogDescription>{dimensions ? `${dimensions.width} × ${dimensions.height} pixels` : "Choose a mockup before exporting."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {resolution?.upscales && <p role="status" className="rounded-[var(--radius-control)] border border-warning/40 bg-warning/10 p-3 text-sm text-warning-foreground">The screenshot will be enlarged about {resolution.scale.toFixed(2)}× on the screen and may look soft. Use a larger screenshot or reduce the output size or zoom.</p>}
             <div className="space-y-2">
               <Label htmlFor="export-format">File format</Label>
               <Select value={composition.outputFormat ?? "image/png"} onValueChange={(value) => updateComposition({ outputFormat: value as NonNullable<MockupComposition["outputFormat"]> })}>
