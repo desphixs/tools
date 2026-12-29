@@ -60,6 +60,7 @@ import { createGifEncoderSession, type GifEncoderSession } from "./encoder";
 import { loadExportVideo, loadImage, readVideoMetadata, seekVideoFrame } from "./media";
 import { VideoClipEditor } from "./video-clip-editor";
 import { CropPositionEditor } from "./crop-position-editor";
+import { ImageSequencePreview } from "./image-sequence-preview";
 
 type VideoSource = {
   file: File;
@@ -622,7 +623,6 @@ export function GifMakerEditor() {
 
   const shownImage = images[selectedFrame] ?? images[0] ?? null;
   const stageStyle = { aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}`, width: `min(100%, calc(55dvh * ${outputDimensions.width / outputDimensions.height}))` };
-  const sourceFit = settings.aspect === "original" ? "contain" : settings.fit;
   const hasSource = mode === "video" ? Boolean(video) : images.length > 0;
 
   return (
@@ -688,32 +688,7 @@ export function GifMakerEditor() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
-                {mode === "video" && video ? <VideoClipEditor key={video.url} url={video.url} duration={video.duration} start={clipStart} end={clipEnd} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} onStartChange={setStartTime} onEndChange={setEndTime} onTimeChange={setPreviewTime} /> : <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
-                  <div className="mx-auto flex max-w-3xl items-center justify-center overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
-                    {mode === "images" && shownImage ? (
-                      <Image
-                        src={shownImage.url}
-                        alt={`Frame ${selectedFrame + 1} preview`}
-                        width={shownImage.width}
-                        height={shownImage.height}
-                        unoptimized
-                        className="h-full w-full"
-                        style={{ objectFit: sourceFit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }}
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
-                        {mode === "video" ? <FileVideo className="size-8 text-muted-foreground" aria-hidden="true" /> : <Images className="size-8 text-muted-foreground" aria-hidden="true" />}
-                        <div>
-                          <p className="text-sm font-medium">{mode === "video" ? "No video selected" : "No images selected"}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{mode === "video" ? "Choose an MP4 or WebM video." : "Choose two or more PNG, JPEG, or WebP images."}</p>
-                        </div>
-                        <Button variant="outline" onClick={() => (mode === "video" ? videoInputRef.current : imageInputRef.current)?.click()} disabled={preparingSources || busy}>
-                          <Plus data-icon="inline-start" /> Add {mode === "video" ? "video" : "images"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </div>}
+                {mode === "video" && video ? <VideoClipEditor key={video.url} url={video.url} duration={video.duration} start={clipStart} end={clipEnd} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} onStartChange={setStartTime} onEndChange={setEndTime} onTimeChange={setPreviewTime} /> : <ImageSequencePreview frames={images} selected={selectedFrame} onSelect={setSelectedFrame} dimensions={outputDimensions} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} />}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
