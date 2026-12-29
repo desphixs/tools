@@ -9,6 +9,8 @@ export async function exportStyledVideo(options: {
   composition: Composition;
   images: Map<string, LoadedImage>;
   bitsPerSecond: number;
+  startTime?: number;
+  endTime?: number;
   signal: AbortSignal;
 }): Promise<Blob> {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw new Error("Video export is not supported in this browser. Try Chrome or Edge.");
@@ -48,11 +50,27 @@ export async function exportStyledVideo(options: {
   try {
     if (options.signal.aborted) throw new Error("Video export cancelled.");
     await audioContext.resume();
-    recorder.start();
+    if (options.startTime && options.startTime > 0) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => { cleanup(); reject(new Error("The video could not seek to the trim start.")); }, 10000);
+        const onSeeked = () => { cleanup(); resolve(); };
+        const onAbort = () => { cleanup(); reject(new Error("Video export cancelled.")); };
+        const cleanup = () => { clearTimeout(timer); source.video.removeEventListener("seeked", onSeeked); options.signal.removeEventListener("abort", onAbort); };
+        source.video.addEventListener("seeked", onSeeked, { once: true });
+        options.signal.addEventListener("abort", onAbort, { once: true });
+        source.video.currentTime = options.startTime!;
+        if (options.signal.aborted) onAbort();
+      });
+      draw();
+    }
     await source.video.play();
+    if (options.signal.aborted) throw new Error("Video export cancelled.");
+    if (document.hidden) throw new Error("Keep Framecraft visible during video export and try again.");
+    draw();
+    recorder.start();
     const tick = () => {
       if (recorder.state !== "recording") return;
-      try { draw(); animation = requestAnimationFrame(tick); }
+      try { draw(); if (options.endTime !== undefined && source.video.currentTime >= options.endTime) { stop(); return; } animation = requestAnimationFrame(tick); }
       catch { stop(new Error("Video rendering failed. Try a smaller canvas.")); }
     };
     tick();
