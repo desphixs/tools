@@ -66,7 +66,7 @@ export const tools: readonly ToolCard[] = [
   },
   {
     id: "device-mockups",
-    name: "Device Mockups",
+    name: "Device Mockup Maker",
     description: "Place screenshots inside laptop and monitor mockups.",
     seoDescription: "Place a screenshot inside realistic laptop and monitor mockups. Choose a device scene, position the screen, and export a polished PNG or JPEG image.",
     keywords: ["device mockup generator", "laptop mockup", "monitor mockup", "screenshot mockup", "product screenshot mockup"],

@@ -120,14 +120,29 @@ export function DeviceMockupsThumbnail() {
           <stop stopColor="#eee8fa" />
           <stop offset="1" stopColor="#f8efec" />
         </linearGradient>
+        <filter id="device-mockup-shadow" x="-20%" y="-20%" width="140%" height="160%">
+          <feDropShadow dx="0" dy="5" stdDeviation="5" floodColor="#65576f" floodOpacity="0.16" />
+        </filter>
       </defs>
       <rect width="360" height="190" rx="22" fill="url(#device-mockup-wash)" />
-      <ellipse cx="180" cy="165" rx="96" ry="5" fill="#766d7c" opacity="0.1" />
-      <rect x="102" y="24" width="156" height="116" rx="11" fill="#fbfafc" stroke="#817a88" strokeWidth="2" />
-      <rect x="110" y="32" width="140" height="100" rx="5" fill="url(#device-mockup-screen)" />
-      <circle cx="180" cy="28" r="1.5" fill="#b6b0bd" />
-      <path d="M96 142h168l19 18c2 2 0 4-4 4H81c-4 0-6-2-4-4Z" fill="#fbfafc" stroke="#d1cbd7" strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M158 144h44l7 7h-58Z" fill="#e8e3ec" />
+      <ellipse cx="180" cy="165" rx="109" ry="6" fill="#766d7c" opacity="0.08" />
+      <g filter="url(#device-mockup-shadow)">
+        <rect x="139" y="29" width="145" height="100" rx="10" fill="#fbfafc" stroke="#bdb5c6" strokeWidth="1.5" />
+        <rect x="146" y="36" width="131" height="78" rx="5" fill="url(#device-mockup-screen)" />
+        <rect x="155" y="45" width="55" height="5" rx="2.5" fill="#c2b7dc" />
+        <rect x="155" y="55" width="37" height="4" rx="2" fill="#d4cbe6" />
+        <rect x="222" y="47" width="43" height="53" rx="5" fill="#d9cfee" />
+        <path d="M202 129h19l3 14h-25Z" fill="#eeeaf1" stroke="#c9c2ce" strokeWidth="1.2" />
+        <rect x="190" y="142" width="43" height="4" rx="2" fill="#d9d2dd" />
+        <rect x="72" y="63" width="146" height="84" rx="9" fill="#fbfafc" stroke="#bdb5c6" strokeWidth="1.5" />
+        <rect x="79" y="70" width="132" height="68" rx="4" fill="#ece6f7" />
+        <rect x="88" y="79" width="30" height="50" rx="3" fill="#d7cdee" />
+        <rect x="125" y="79" width="76" height="25" rx="3" fill="#f8f4fa" />
+        <rect x="125" y="110" width="48" height="4" rx="2" fill="#cbc0e1" />
+        <rect x="125" y="119" width="64" height="4" rx="2" fill="#d7cfea" />
+        <path d="M67 148h156l12 11c2 2 0 4-3 4H58c-3 0-5-2-3-4Z" fill="#fbfafc" stroke="#d1cbd7" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M126 149h39l5 5h-49Z" fill="#e7e1ec" />
+      </g>
     </svg>
   );
 }

@@ -804,7 +804,7 @@ export function DeviceMockupsEditor() {
         </Link>
         <ToolBrandMark />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold">Device Mockups</h1>
+          <h1 className="truncate text-sm font-semibold">Device Mockup Maker</h1>
           <p className="text-xs text-muted-foreground">{dirty ? "Changes not downloaded" : "Create a device mockup"}</p>
         </div>
         <div className="flex items-center gap-1">
