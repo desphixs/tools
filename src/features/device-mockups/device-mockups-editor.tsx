@@ -4,7 +4,6 @@ import Link from "next/link";
 import {
   ArrowDownToLine,
   ArrowLeft,
-  Check,
   ChevronDown,
   Download,
   FileDown,
@@ -37,26 +36,18 @@ import {
   type MockupAsset,
   type MockupComposition,
   type MockupDraft,
-  type MockupCategory,
   type MockupTemplate,
 } from "./model";
-import { getMockupCategories, getMockupTemplate, listMockupTemplates } from "./catalog";
+import { getMockupTemplate, listMockupTemplates } from "./catalog";
+import { MockupLibrary } from "./mockup-library";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
 import { loadMockupImage, renderMockup, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 
 type EditorSnapshot = { composition: MockupComposition; asset: MockupAsset | null };
-type CategoryFilter = "all" | MockupCategory;
 type ExportFormat = "image/png" | "image/jpeg";
 
 const MAX_HISTORY = 60;
 const SUPPORTED_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"];
-const CATEGORY_LABELS: Record<MockupCategory, string> = {
-  laptop: "Laptop",
-  monitor: "Monitor",
-  phone: "Phone",
-  tablet: "Tablet",
-};
-
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
@@ -157,7 +148,6 @@ export function DeviceMockupsEditor() {
   const [screenshotImage, setScreenshotImage] = useState<LoadedMockupImage | null>(null);
   const [screenshotAssetId, setScreenshotAssetId] = useState<string | null>(null);
   const [screenshotFailedId, setScreenshotFailedId] = useState<string | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [catalogReady, setCatalogReady] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
   const [recovery, setRecovery] = useState<MockupDraft | null>(null);
@@ -183,9 +173,7 @@ export function DeviceMockupsEditor() {
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
 
   const selectedTemplate = templates.find((template) => template.id === composition.templateId && template.version === composition.templateVersion) ?? null;
-  const availableCategories = getMockupCategories(templates);
-  const latestTemplates = templates.filter((template) => !templates.some((other) => other.id === template.id && other.version > template.version));
-  const filteredTemplates = latestTemplates.filter((template) => categoryFilter === "all" || template.category === categoryFilter);
+
 
   const setSavedState = useCallback((next: MockupComposition, nextAsset: MockupAsset | null, markDirty: boolean) => {
     compositionRef.current = next;
@@ -351,6 +339,7 @@ export function DeviceMockupsEditor() {
     ])
       .then(([image, screenMask, foreground]) => {
         if (!active) return;
+        if (image.width !== selectedTemplate.sceneWidth || image.height !== selectedTemplate.sceneHeight) throw new Error("Scene dimensions do not match the catalog.");
         if (foreground && (foreground.width !== image.width || foreground.height !== image.height)) throw new Error("Foreground dimensions must match the scene.");
         setSceneImage(image);
         setSceneLayers({ screenMask, foreground });
@@ -359,7 +348,7 @@ export function DeviceMockupsEditor() {
       .catch(() => {
         if (!active) return;
         setSceneFailedId(selectedTemplate.id);
-        setError("This mockup scene or one of its layers could not be loaded.");
+        setError("This mockup scene or one of its layers is unavailable. Choose another mockup or restore the missing catalog assets.");
       });
     return () => { active = false; };
   }, [selectedTemplate?.id, selectedTemplate?.version]);
@@ -780,45 +769,7 @@ export function DeviceMockupsEditor() {
       </div>
 
       <main className="grid flex-1 grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)_320px]">
-        <aside className="order-3 border-t border-border bg-background xl:order-1 xl:border-t-0 xl:border-r xl:border-b-0">
-          <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-4">
-            <div>
-              <h2 className="text-sm font-semibold">Mockups</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">Choose a scene</p>
-            </div>
-            <Select value={categoryFilter} onValueChange={(value) => setCategoryFilter(value as CategoryFilter)}>
-              <SelectTrigger size="sm" aria-label="Filter mockups by device" className="w-28"><SelectValue /></SelectTrigger>
-              <SelectContent align="end">
-                <SelectItem value="all">All devices</SelectItem>
-                {availableCategories.map((category) => <SelectItem key={category} value={category}>{CATEGORY_LABELS[category]}s</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid grid-cols-2 gap-3 px-4 pb-4 sm:grid-cols-3 xl:grid-cols-1 xl:overflow-y-auto xl:px-3">
-            {filteredTemplates.map((template) => {
-              const selected = template.id === selectedTemplate?.id && template.version === selectedTemplate?.version;
-              return (
-                <button
-                  key={template.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => selectTemplate(template)}
-                  className={`group min-w-0 overflow-hidden rounded-[var(--radius-control)] border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${selected ? "border-primary bg-accent/40" : "border-border bg-card hover:border-ring/60"}`}
-                >
-                  <span className="relative block aspect-[16/10] overflow-hidden bg-muted">
-                    <img src={template.previewSrc} alt="" className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.02]" />
-                    {selected && <span className="absolute right-2 top-2 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="size-3" /></span>}
-                  </span>
-                  <span className="block px-2.5 py-2">
-                    <span className="block truncate text-xs font-medium">{template.name}</span>
-                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{CATEGORY_LABELS[template.category]}</span>
-                  </span>
-                </button>
-              );
-            })}
-            {catalogReady && filteredTemplates.length === 0 && <p className="col-span-full py-8 text-center text-sm text-muted-foreground">No mockups in this category yet.</p>}
-          </div>
-        </aside>
+        <MockupLibrary templates={templates} selected={selectedTemplate} loading={!catalogReady} onSelect={selectTemplate} />
 
         <section className="order-1 flex min-h-[48vh] flex-col bg-workspace xl:order-2 xl:min-h-0" aria-label="Mockup preview">
           <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 text-xs text-muted-foreground">
