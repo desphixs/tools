@@ -13,7 +13,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import {
   APP_STORE_SPEC_VERSION, getRequirementForSpec, getScreenshotSpec, getSpecDimensions, getSpecOptions,
-  type ScreenshotFamily, type ScreenshotOrientation,
 } from "./catalog";
 import {
   createDefaultProject, createId, formatFileSize, MAX_IMAGE_BYTES,
@@ -25,6 +24,7 @@ import {
 import { screenshotStorage } from "./storage";
 import { createGalleryBlob, inspectCrop, inspectResolution, type RenderedElement } from "./render";
 import { createZip, type ZipEntry } from "./zip";
+import { createSampleScreens } from "./sample";
 
 type LiveAsset = ScreenshotAsset & { url: string };
 type EditorTab = "design" | "screenshot" | "object";
@@ -96,6 +96,7 @@ export function AppStoreScreenshotsEditor() {
   const [tab, setTab] = useState<EditorTab>("design");
   const [ready, setReady] = useState(false);
   const [recoveryPending, setRecoveryPending] = useState(false);
+  const [sampleMode, setSampleMode] = useState(false);
   const [saved, setSaved] = useState<"saving" | "saved" | "session">("saving");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -117,6 +118,8 @@ export function AppStoreScreenshotsEditor() {
   const transformStartProject = useRef<GalleryProject | null>(null);
   const assetUrls = useRef(new Set<string>());
   const unsavedAssets = useRef(new Set<string>());
+  const sampleActive = useRef(false);
+  const beforeSample = useRef<{ project: GalleryProject; assets: Record<string, LiveAsset>; selectedId: string | null; undo: GalleryProject[]; redo: GalleryProject[] } | null>(null);
 
   const projectAssetIds = (candidate: GalleryProject) => [...candidate.screens.map((screen) => screen.assetId), ...(candidate.style.backgroundAssetId ? [candidate.style.backgroundAssetId] : [])];
   const pruneUndoAssets = () => {
@@ -193,22 +196,22 @@ export function AppStoreScreenshotsEditor() {
   }, []);
 
   useEffect(() => {
-    if (!ready || recoveryPending) return;
+    if (!ready || recoveryPending || sampleMode) return;
     setSaved("saving");
     const timer = window.setTimeout(() => {
-      void screenshotStorage.saveDraft(project).then(async () => {
-        const referenced = new Set([...projectAssetIds(project), ...undoStack.current.flatMap(projectAssetIds), ...redoStack.current.flatMap(projectAssetIds)]);
-        try {
-          const stored = await screenshotStorage.listAssets();
-          await Promise.all(stored.filter((asset) => !referenced.has(asset.id)).map((asset) => screenshotStorage.deleteAsset(asset.id)));
-        } catch { /* Local recovery is best effort; a stale asset is harmless. */ }
+      if (sampleActive.current) return;
+      if (projectAssetIds(project).some((id) => unsavedAssets.current.has(id))) {
+        setSaved("session");
+        return;
+      }
+      void screenshotStorage.saveDraft(project).then(() => {
         setSaved(projectAssetIds(project).some((id) => unsavedAssets.current.has(id)) ? "session" : "saved");
       }).catch(() => {
         setSaved("session"); setNotice("Could not save a local recovery draft. Your current edits remain available; download a project to keep them.");
       });
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [project, ready, recoveryPending]);
+  }, [project, ready, recoveryPending, sampleMode]);
 
   const selectedIndex = Math.max(0, project.screens.findIndex((screen) => screen.id === selectedId));
   const selected = project.screens[selectedIndex];
@@ -295,11 +298,12 @@ export function AppStoreScreenshotsEditor() {
       const id = createId("image");
       const asset: ScreenshotAsset = { id, blob: file, name: file.name, mimeType: file.type, width, height, bytes: file.size };
       const url = URL.createObjectURL(file); assetUrls.current.add(url);
-      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { unsavedAssets.current.add(id); setNotice("Replacement is available in this session, but browser storage could not save it. Download a project file to keep it."); }
+      let storageFailed = false;
+      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { unsavedAssets.current.add(id); storageFailed = true; }
       const updatedAssets = { ...assetsRef.current, [id]: { ...asset, url } };
       assetsRef.current = updatedAssets; setAssets(updatedAssets);
       commit((current) => ({ ...current, screens: current.screens.map((screen) => screen.id === currentScreen.id ? { ...screen, assetId: id, name: file.name, mimeType: file.type, width, height, bytes: file.size, fit: "cover", zoom: 1, focalX: 0, focalY: 0 } : screen) }));
-      setNotice(`Replaced screen ${currentScreen.name}. Use Undo to restore it.`);
+      setNotice(storageFailed ? "Replacement is available only in this session. Download a project backup to keep it." : `Replaced screen ${currentScreen.name}. Use Undo to restore it.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not replace this screenshot."); }
     finally { if (replaceInputRef.current) replaceInputRef.current.value = ""; }
   };
@@ -313,11 +317,12 @@ export function AppStoreScreenshotsEditor() {
       const id = createId("background");
       const asset: ScreenshotAsset = { id, blob: file, name: file.name, mimeType: file.type, width, height, bytes: file.size };
       const url = URL.createObjectURL(file); assetUrls.current.add(url);
-      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { unsavedAssets.current.add(id); setNotice("Background is available in this session, but browser storage could not save it. Download a project file to keep it."); }
+      let storageFailed = false;
+      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { unsavedAssets.current.add(id); storageFailed = true; }
       const updatedAssets = { ...assetsRef.current, [id]: { ...asset, url } };
       assetsRef.current = updatedAssets; setAssets(updatedAssets);
       commit((current) => ({ ...current, style: { ...current.style, background: "image", backgroundAssetId: id } }));
-      setNotice("Added a local background image to the gallery.");
+      setNotice(storageFailed ? "Background is available only in this session. Download a project backup to keep it." : "Added a local background image to the gallery.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add this background image."); }
     finally { if (backgroundInputRef.current) backgroundInputRef.current.value = ""; }
   };
@@ -510,7 +515,12 @@ export function AppStoreScreenshotsEditor() {
 
   const importProject = async (file?: File) => {
     if (!file) return;
+    if (projectRef.current.screens.length && !recoveryPending && !window.confirm("Open this project and replace the current set? Save a project backup first if you want to keep the current set.")) {
+      if (projectInputRef.current) projectInputRef.current.value = "";
+      return;
+    }
     setError(null); setBusy("Opening project…");
+    const createdUrls: string[] = [];
     try {
       if (file.size > MAX_PROJECT_FILE_BYTES) throw new Error("This project file exceeds the 120 MB limit.");
       const raw: unknown = JSON.parse(await file.text());
@@ -518,6 +528,7 @@ export function AppStoreScreenshotsEditor() {
       const assetTotal = raw.assets.reduce((sum, asset) => sum + asset.bytes, 0);
       if (assetTotal > MAX_TOTAL_SOURCE_BYTES) throw new Error("This project contains more than 80 MB of source images.");
       const nextAssets: Record<string, LiveAsset> = {};
+      const remappedIds = new Map<string, string>();
       for (const packed of raw.assets) {
         const comma = packed.dataUrl.indexOf(",");
         if (!packed.dataUrl.startsWith(`data:${packed.mimeType};base64,`) || comma < 0) throw new Error("A project image has an invalid encoding.");
@@ -532,24 +543,77 @@ export function AppStoreScreenshotsEditor() {
         const fileLike = new File([blob], packed.name, { type: packed.mimeType });
         const measured = await inspectImage(fileLike);
         if (measured.width !== packed.width || measured.height !== packed.height) throw new Error("A project image does not match its recorded dimensions.");
-        const url = URL.createObjectURL(blob); assetUrls.current.add(url);
-        const asset: ScreenshotAsset = { id: packed.id, name: packed.name, mimeType: packed.mimeType, width: measured.width, height: measured.height, bytes: blob.size, blob };
+        const url = URL.createObjectURL(blob); assetUrls.current.add(url); createdUrls.push(url);
+        const id = createId("image"); remappedIds.set(packed.id, id);
+        const asset: ScreenshotAsset = { id, name: packed.name, mimeType: packed.mimeType, width: measured.width, height: measured.height, bytes: blob.size, blob };
         nextAssets[asset.id] = { ...asset, url };
-        try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(asset.id); } catch { unsavedAssets.current.add(asset.id); }
       }
       if (!validateProject(raw.project)) throw new Error("The project composition is invalid.");
-      assetsRef.current = nextAssets; setAssets(nextAssets); commit(raw.project); setRecoveryPending(false); setSelectedId(raw.project.screens[0]?.id ?? null); setSelectedElement(null); setTab("design");
+      for (const asset of Object.values(nextAssets)) {
+        try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(asset.id); } catch { unsavedAssets.current.add(asset.id); }
+      }
+      const imported = { ...raw.project, screens: raw.project.screens.map((screen) => ({ ...screen, assetId: remappedIds.get(screen.assetId)! })), style: { ...raw.project.style, backgroundAssetId: raw.project.style.backgroundAssetId ? remappedIds.get(raw.project.style.backgroundAssetId)! : null } };
+      assetsRef.current = nextAssets; setAssets(nextAssets); commit(imported); setRecoveryPending(false); setSelectedId(imported.screens[0]?.id ?? null); setSelectedElement(null); setTab("design");
       undoStack.current = []; redoStack.current = [];
       pruneUndoAssets();
-      setNotice(raw.assets.some((asset) => unsavedAssets.current.has(asset.id)) ? `Opened ${raw.project.name} for this session. Browser storage could not save every image; keep your project backup.` : `Opened ${raw.project.name}.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open this project."); }
+      setNotice(Object.keys(nextAssets).some((id) => unsavedAssets.current.has(id)) ? `Opened ${raw.project.name} for this session. Browser storage could not save every image; keep your project backup.` : `Opened ${raw.project.name}.`);
+    } catch (cause) { for (const url of createdUrls) { URL.revokeObjectURL(url); assetUrls.current.delete(url); } setError(cause instanceof Error ? cause.message : "Could not open this project. Check the file and try again."); }
     finally { setBusy(""); if (projectInputRef.current) projectInputRef.current.value = ""; }
   };
 
   const reset = () => {
+    if (sampleActive.current) { if (window.confirm("Close the sample and discard its changes? Your previous set will be restored.")) exitSample(); return; }
     if (recoveryPending && !window.confirm("Start a new set and replace the incomplete local draft? Open a project backup first if you have one.")) return;
     setRecoveryPending(false);
     const fresh = createDefaultProject(); commit(fresh); setSelectedId(null); setSelectedElement(null); setTab("design"); setNotice("Started a new screenshot set. Use Undo to restore the previous set.");
+  };
+
+  const exitSample = () => {
+    const previous = beforeSample.current;
+    if (!previous) return;
+    for (const [id, asset] of Object.entries(assetsRef.current)) {
+      if (!previous.assets[id]) { URL.revokeObjectURL(asset.url); assetUrls.current.delete(asset.url); }
+    }
+    projectRef.current = previous.project; setProject(previous.project);
+    assetsRef.current = previous.assets; setAssets(previous.assets);
+    undoStack.current = previous.undo; redoStack.current = previous.redo;
+    setSelectedId(previous.selectedId); setSelectedElement(null); setTab("design");
+    beforeSample.current = null; sampleActive.current = false; setSampleMode(false);
+    setError(null); setNotice("Sample closed. Your previous set is unchanged.");
+  };
+
+  const openSample = async () => {
+    if (!ready || busy || recoveryPending || sampleActive.current || projectRef.current.screens.length) return;
+    beforeSample.current = { project: projectRef.current, assets: assetsRef.current, selectedId, undo: undoStack.current, redo: redoStack.current };
+    sampleActive.current = true; setSampleMode(true); setBusy("Preparing sample…"); setError(null); setNotice(null);
+    try {
+      const sample = await createSampleScreens();
+      const nextAssets: Record<string, LiveAsset> = {};
+      for (const asset of sample.assets) {
+        const url = URL.createObjectURL(asset.blob); assetUrls.current.add(url);
+        nextAssets[asset.id] = { ...asset, url };
+      }
+      const next = { ...createDefaultProject(), name: "Sample gallery", screens: sample.screens };
+      assetsRef.current = nextAssets; setAssets(nextAssets); projectRef.current = next; setProject(next);
+      undoStack.current = []; redoStack.current = []; setSelectedId(sample.screens[0].id); setSelectedElement(null); setTab("design");
+      setNotice("Explore this sample. Your local set is unchanged until you choose Keep sample.");
+    } catch (cause) {
+      exitSample(); setError(cause instanceof Error ? cause.message : "Could not create the sample. Add your own screenshots instead.");
+    } finally { setBusy(""); }
+  };
+
+  const keepSample = async () => {
+    if (!sampleActive.current || busy) return;
+    setBusy("Saving sample…");
+    let failed = false;
+    for (const id of new Set(projectAssetIds(projectRef.current))) {
+      const asset = assetsRef.current[id];
+      if (!asset) { failed = true; continue; }
+      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); }
+      catch { unsavedAssets.current.add(id); failed = true; }
+    }
+    beforeSample.current = null; sampleActive.current = false; setSampleMode(false); setBusy("");
+    setNotice(failed ? "Sample kept for this session, but some images could not be saved locally. Save a project backup to keep it." : "Sample kept as your local project. Replace the example screens with your own.");
   };
 
   const availablePixels = output.width * output.height;
@@ -565,6 +629,7 @@ export function AppStoreScreenshotsEditor() {
     <div className="min-h-dvh bg-background" onDrop={onDrop} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onPaste={onPaste}>
       <input ref={backgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose a background image" className="sr-only" onChange={(event) => void addBackgroundFile(event.currentTarget.files?.[0])} />
       <input ref={projectInputRef} type="file" accept=".appshots,application/json" aria-label="Open an App Store Screenshots project" className="sr-only" onChange={(event) => void importProject(event.currentTarget.files?.[0])} />
+      <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose one or more app screenshots" multiple className="sr-only" onChange={handleFileChange} />
       <main className="mx-auto max-w-[1600px] px-4 pb-28 pt-6 sm:px-6 lg:px-8 lg:pb-10">
         <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
@@ -578,13 +643,30 @@ export function AppStoreScreenshotsEditor() {
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={undo} disabled={!undoStack.current.length || !!busy} aria-label="Undo"><Undo2 data-icon="inline-start" /> Undo</Button>
             <Button variant="outline" onClick={redo} disabled={!redoStack.current.length || !!busy} aria-label="Redo"><Redo2 data-icon="inline-start" /> Redo</Button>
-            <Button variant="ghost" onClick={reset} disabled={!!busy}><RotateCcw data-icon="inline-start" /> New set</Button>
+            <Button variant="ghost" onClick={reset} disabled={!ready || !!busy}><RotateCcw data-icon="inline-start" /> {sampleMode ? "Exit sample" : "New set"}</Button>
           </div>
         </div>
 
-        <details className="mb-3 lg:hidden">
+        {sampleMode && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[var(--radius-control)] border border-primary/30 bg-primary/5 p-4 text-sm" role="status"><p className="min-w-[200px] flex-1">Sample project · Your previous local set is unchanged until you keep this sample.</p><Button variant="outline" size="sm" onClick={reset} disabled={!!busy}>Exit sample</Button><Button size="sm" onClick={() => void keepSample()} disabled={!!busy}>Keep sample</Button></div>}
+
+        {ready && !project.screens.length && !recoveryPending && <div className="mb-5 rounded-[var(--radius-control)] border border-dashed border-primary/40 bg-card p-6 text-center sm:p-8" onDragOver={(event) => event.preventDefault()}>
+          <div className="mx-auto flex max-w-lg flex-col items-center gap-3">
+            <span className="flex size-12 items-center justify-center rounded-[var(--radius-control)] bg-primary/10 text-primary"><ImagePlus className="size-6" /></span>
+            <h2 className="text-lg font-semibold">Add your app screenshots</h2>
+            <p className="text-sm text-muted-foreground">Choose, paste, or drop up to 10 PNG, JPEG, or WebP images. Each image can be up to 40 MB; the set can total 80 MB.</p>
+            <div className="flex flex-wrap justify-center gap-2"><Button onClick={() => fileInputRef.current?.click()} disabled={!!busy}><Upload data-icon="inline-start" /> Choose screenshots</Button><Button variant="outline" onClick={() => void openSample()} disabled={!!busy}>Explore a sample</Button></div>
+            <p className="text-xs text-muted-foreground">Next, arrange your screens and customize their design. Current output: {project.family === "iphone" ? "iPhone" : "iPad"} {project.orientation}, {output.width} × {output.height} px.</p>
+          </div>
+        </div>}
+
+        {error && <div className="mb-4 rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">{error}</div>}
+        {notice && !error && !recoveryPending && <div className="mb-4 rounded-[var(--radius-control)] border border-border bg-muted/35 px-4 py-3 text-sm text-muted-foreground" role="status">{notice}</div>}
+        {!ready && <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin" /> Restoring your local project…</div>}
+        {busy && <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin" /> {busy}</div>}
+
+        <details className="mb-4">
           <summary className="cursor-pointer rounded-[var(--radius-control)] border border-border bg-card px-3 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring">
-            Set target · {project.family === "iphone" ? "iPhone" : "iPad"} · {activeSpec?.display.replace("iPhone · ", "").replace("iPad · ", "")} · {project.orientation}
+            Output settings · {project.family === "iphone" ? "iPhone" : "iPad"} · {output.width} × {output.height} · {project.orientation}
           </summary>
           <Card className="mt-2">
             <CardContent className="space-y-3 p-3">
@@ -597,40 +679,25 @@ export function AppStoreScreenshotsEditor() {
           </Card>
         </details>
 
-        <Card className="mb-4 hidden overflow-visible lg:block">
-          <CardContent className="grid gap-3 p-3 sm:grid-cols-[minmax(170px,1fr)_minmax(190px,1fr)_minmax(220px,1.4fr)_auto] sm:items-end sm:p-4">
-            <Field label="Project name"><Input aria-label="Project name" maxLength={80} value={project.name} onChange={(event) => commit((current) => ({ ...current, name: event.target.value || "Untitled set" }))} /></Field>
-            <Field label="Platform"><select className={selectClass} value={project.family} onChange={(event) => {
-              const family = event.target.value as ScreenshotFamily;
-              selectSpec(family === "ipad" ? "ipad-13-2064" : "iphone-63-1179");
-            }}><option value="iphone">Apple App Store · iPhone</option><option value="ipad">Apple App Store · iPad</option></select></Field>
-            <Field label="Display size"><select className={selectClass} value={project.specId} onChange={(event) => selectSpec(event.target.value)}>{getSpecOptions(project.family).map((spec) => <option key={spec.id} value={spec.id}>{spec.display} · {spec.width} × {spec.height}{getRequirementForSpec(spec.id)?.status === "upcoming" ? " · upcoming requirement" : getRequirementForSpec(spec.id) ? " · required set option" : " · alternate"}</option>)}</select></Field>
-            <Field label="Orientation"><div className="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-border bg-muted/40 p-1">
-              {(["portrait", "landscape"] as const).map((orientation) => <button key={orientation} type="button" aria-pressed={project.orientation === orientation} onClick={() => commit((current) => ({ ...current, orientation }))} className={`h-7 rounded-[var(--radius-control)] px-3 text-xs capitalize focus-visible:outline-2 focus-visible:outline-ring ${project.orientation === orientation ? "bg-background text-foreground shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>{orientation}</button>)}
-            </div></Field>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{activeRequirement ? activeRequirement.note : "Alternate supported size. App Store Connect may scale down a higher required resolution when app UI is consistent."}</p>
-          </CardContent>
-        </Card>
-
         {recoveryPending && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[var(--radius-control)] border border-amber-500/30 bg-amber-500/10 p-4 text-sm" role="alert"><p className="flex-1 min-w-[200px]">{notice}</p><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()}>Open backup</Button><Button size="sm" onClick={() => { setRecoveryPending(false); setNotice("Continuing with the recovered screens. Add any missing images again."); }}>Continue with recovered screens</Button></div>}
         <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
-          <span className="text-xs text-muted-foreground" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "saved" ? "Saved locally" : "Session only"}</span>
-          <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!!busy}><FolderOpen data-icon="inline-start" /> Open</Button><Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save project</Button></div>
+          <span className="text-xs text-muted-foreground" aria-live="polite">{sampleMode ? "Sample · not saved" : !ready ? "Restoring local project…" : recoveryPending ? "Recovery paused" : saved === "saving" ? "Saving…" : saved === "saved" ? "Saved locally" : "Session only"}</span>
+          <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open</Button><Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save project</Button></div>
         </div>
 
         <div className="mb-4 hidden flex-wrap items-center justify-between gap-2 lg:flex">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1">{project.screens.length} / {MAX_SCREEN_COUNT} screens</span>
             <span>{output.width} × {output.height} px</span><span aria-hidden="true">·</span>
-            <span aria-live="polite">{ready ? saved === "saving" ? "Saving locally…" : saved === "saved" ? "Saved locally" : "Session only" : "Loading local project…"}</span>
+            <span aria-live="polite">{sampleMode ? "Sample · not saved" : recoveryPending ? "Recovery paused" : ready ? saved === "saving" ? "Saving locally…" : saved === "saved" ? "Saved locally" : "Session only" : "Loading local project…"}</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!!busy}><FolderOpen data-icon="inline-start" /> Open project</Button>
+            <Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open project</Button>
             <Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save project</Button>
           </div>
         </div>
 
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px]">
+        <div className={`${!ready || !project.screens.length || recoveryPending ? "hidden" : "grid"} items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px]`}>
           <div className="min-w-0 space-y-4">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/70 pb-3">
@@ -661,7 +728,6 @@ export function AppStoreScreenshotsEditor() {
               <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
                 <div><CardTitle>Gallery order</CardTitle><CardDescription className="mt-1">Drag a screen or use the move controls.</CardDescription></div>
                 <div className="flex gap-2">
-                  <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose one or more app screenshots" multiple className="sr-only" onChange={handleFileChange} />
                   <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={project.screens.length >= MAX_SCREEN_COUNT || !!busy}><ImagePlus data-icon="inline-start" /> Add screens</Button>
                 </div>
               </CardHeader>
@@ -812,13 +878,11 @@ export function AppStoreScreenshotsEditor() {
           </aside>
         </div>
 
-        {error && <div className="mt-4 rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">{error}</div>}
-        {notice && !error && <div className="mt-4 rounded-[var(--radius-control)] border border-border bg-muted/35 px-4 py-3 text-sm text-muted-foreground" role="status">{notice}</div>}
         <p className="mt-4 text-[11px] text-muted-foreground">Sources stay in this browser. Draft recovery uses local browser storage; export a project file for a portable backup. Specification catalog checked {APP_STORE_SPEC_VERSION} · {availablePixels.toLocaleString()} output pixels per screen.</p>
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-control)] backdrop-blur lg:hidden">
-      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 flex-1" onClick={() => openPresentation()} disabled={!!busy}><Eye data-icon="inline-start" /> Preview set</Button> : <Button variant="outline" className="min-h-11 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!!busy}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
+      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 flex-1" onClick={() => openPresentation()} disabled={!!busy || recoveryPending}><Eye data-icon="inline-start" /> Preview set</Button> : <Button variant="outline" className="min-h-11 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
       </div>
 
       {presentation && selected && <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label="Screenshot set presentation">
