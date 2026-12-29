@@ -266,6 +266,28 @@ export function GifMakerEditor() {
     ownedSourceUrls.current.clear();
   }, []);
 
+  useEffect(() => {
+    if (!video && images.length === 0) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    const onNavigate = (event: Event) => {
+      const navigateEvent = event as Event & { navigationType: string; destination: { url: string; sameDocument: boolean } };
+      if (navigateEvent.navigationType !== "traverse" || !navigateEvent.destination.sameDocument || !event.cancelable) return;
+      const destination = new URL(navigateEvent.destination.url);
+      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
+      if (!window.confirm("Leave the GIF maker? Your current edit will be lost.")) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    navigation?.addEventListener("navigate", onNavigate);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      navigation?.removeEventListener("navigate", onNavigate);
+    };
+  }, [video, images.length]);
+
   const trackUrl = useCallback((file: File) => {
     const url = URL.createObjectURL(file);
     ownedSourceUrls.current.add(url);
@@ -665,7 +687,7 @@ export function GifMakerEditor() {
         <input ref={addImageInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple className="sr-only" tabIndex={-1} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void handleImageFiles(files, true); }} />
         <div className="mb-6 flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
-            <Link href="/" aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link>
+            <Link href="/" onNavigate={(event) => { if ((video || images.length > 0) && !window.confirm("Leave the GIF maker? Your current edit will be lost.")) event.preventDefault(); }} aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link>
             <ToolBrandMark className="h-7" />
             <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">GIF Maker</h1>
           </div>
@@ -690,7 +712,7 @@ export function GifMakerEditor() {
               <div className="space-y-1">
                 <h2 className="text-lg font-semibold">{preparingSources ? "Loading media…" : mode === "video" ? "Add a video" : "Add images"}</h2>
                 <p className="text-sm text-muted-foreground">{mode === "video" ? "Drop one MP4 or WebM here, up to 100 MB." : "Drop up to 30 PNG, JPEG or WebP images here."}</p>
-                <p className="text-xs text-muted-foreground">{mode === "video" ? "Choose up to 10 seconds for your GIF." : "Up to 40 MB per image and 120 MB total."}</p>
+                <p className="text-xs text-muted-foreground">{mode === "video" ? "Choose up to 10 seconds. Supported codecs depend on your browser." : "Up to 40 MB per image and 120 MB total."}</p>
               </div>
               <Button type="button" onClick={() => (mode === "video" ? videoInputRef.current : imageInputRef.current)?.click()} disabled={busy || preparingSources}>
                 {mode === "video" ? "Choose video" : "Choose images"}
@@ -934,7 +956,7 @@ export function GifMakerEditor() {
               </div>
             </div>
           ) : generated && !generated.outdated ? (
-            <Button className="w-full" size="lg" onClick={downloadGif}><Download data-icon="inline-start" /> Download GIF</Button>
+            <><Button className="min-w-0 flex-1" size="lg" onClick={downloadGif}><Download data-icon="inline-start" /> Download</Button><Button className="min-w-0 flex-1" variant="outline" size="lg" onClick={createGif} disabled={!canCreate || preparingSources}>Create again</Button></>
           ) : (
             <Button className="w-full" size="lg" onClick={createGif} disabled={!canCreate || preparingSources}>
               <Sparkles data-icon="inline-start" /> {generated ? "Create new GIF" : "Create GIF"}
