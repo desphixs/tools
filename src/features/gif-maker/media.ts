@@ -4,16 +4,20 @@ function abortError() {
   return new DOMException("The operation was cancelled.", "AbortError");
 }
 
-export async function readVideoMetadata(url: string): Promise<VideoMetadata> {
+export async function readVideoMetadata(url: string, signal: AbortSignal): Promise<VideoMetadata> {
   const video = document.createElement("video");
   video.preload = "metadata";
   video.muted = true;
   video.playsInline = true;
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error("This video took too long to load. Try a smaller MP4 or WebM file.")), 15_000);
-      video.onloadedmetadata = () => { window.clearTimeout(timer); resolve(); };
-      video.onerror = () => { window.clearTimeout(timer); reject(new Error("This video could not be opened. Try an MP4 or WebM file your browser can play.")); };
+      const cleanup = () => { window.clearTimeout(timer); video.onloadedmetadata = null; video.onerror = null; signal.removeEventListener("abort", onAbort); };
+      const onAbort = () => { cleanup(); reject(abortError()); };
+      const timer = window.setTimeout(() => { cleanup(); reject(new Error("This video took too long to load. Try a smaller MP4 or WebM file.")); }, 15_000);
+      video.onloadedmetadata = () => { cleanup(); resolve(); };
+      video.onerror = () => { cleanup(); reject(new Error("This video could not be opened. Try an MP4 or WebM file your browser can play.")); };
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) { onAbort(); return; }
       video.src = url;
     });
     if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) {
@@ -31,6 +35,7 @@ export async function loadExportVideo(url: string, signal: AbortSignal) {
   video.preload = "auto";
   video.muted = true;
   video.playsInline = true;
+  try {
   await new Promise<void>((resolve, reject) => {
     const onAbort = () => { cleanup(); reject(abortError()); };
     const onLoaded = () => { cleanup(); resolve(); };
@@ -50,6 +55,12 @@ export async function loadExportVideo(url: string, signal: AbortSignal) {
     if (signal.aborted) onAbort();
   });
   return video;
+  } catch (error) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    throw error;
+  }
 }
 
 export async function seekVideoFrame(video: HTMLVideoElement, time: number, signal: AbortSignal) {
@@ -118,14 +129,19 @@ export async function seekVideoFrame(video: HTMLVideoElement, time: number, sign
   }
 }
 
-export function loadImage(url: string): Promise<{ image: HTMLImageElement; width: number; height: number }> {
+export function loadImage(url: string, signal: AbortSignal): Promise<{ image: HTMLImageElement; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const image = new Image();
+    const cleanup = () => { image.onload = null; image.onerror = null; signal.removeEventListener("abort", onAbort); };
+    const onAbort = () => { cleanup(); image.removeAttribute("src"); reject(abortError()); };
     image.onload = () => {
+      cleanup();
       if (!image.naturalWidth || !image.naturalHeight) return reject(new Error("This image has no readable dimensions."));
       resolve({ image, width: image.naturalWidth, height: image.naturalHeight });
     };
-    image.onerror = () => reject(new Error("An image could not be opened. Try PNG, JPEG, or WebP files."));
+    image.onerror = () => { cleanup(); reject(new Error("An image could not be opened. Try PNG, JPEG, or WebP files.")); };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) { onAbort(); return; }
     image.src = url;
   });
 }

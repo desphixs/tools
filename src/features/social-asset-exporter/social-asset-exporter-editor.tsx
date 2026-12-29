@@ -19,7 +19,10 @@ import {
   assetTotalBytes, createAssetId, loadImage, readImage, socialAssetStorage, storageErrorMessage,
 } from "./storage";
 import { createProjectFile, readProjectFile, saveBlob } from "./project-file";
-import { createZip } from "./zip";
+import { createZip, type ArchiveEntry } from "./zip";
+import { saveMockupTransfer } from "./mockup-transfer";
+import { deleteBrandPreset, listBrandPresets, MAX_PRESETS, saveBrandPreset, type BrandPreset } from "./brand-presets";
+import { BrandPresetsPanel } from "./brand-presets-panel";
 
 type EditorSnapshot = { composition: SocialPackComposition; assets: SocialImageAsset[] };
 type ControlScope = "all" | "variant";
@@ -70,7 +73,7 @@ function PlacementCard({ placement, selected, active, onToggle, onOpen, source, 
   const sizeLabel = actualSize === undefined ? estimate === null ? "Add source for size estimate" : `~${formatBytes(estimate)} estimate` : formatBytes(actualSize);
   return <div className={`rounded-[var(--radius-control)] border p-2.5 transition-colors ${active ? "border-primary/70 bg-primary/5 ring-1 ring-primary/20" : "border-border bg-background hover:bg-muted/40"}`}>
     <div className="flex items-start gap-2">
-      <input aria-label={`Include ${placement.platform} ${placement.name}`} type="checkbox" checked={selected} onChange={onToggle} className="mt-1 size-4 shrink-0 accent-primary" />
+      <label className="-ml-2 -mt-2 flex size-10 shrink-0 items-center justify-center"><input aria-label={`Include ${placement.platform} ${placement.name}`} type="checkbox" checked={selected} onChange={onToggle} className="size-4 accent-primary" /></label>
       <button type="button" onClick={onOpen} disabled={!selected} aria-current={active ? "true" : undefined} className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60">
         <span className="flex items-center justify-between gap-2"><span className="truncate text-[11px] font-medium text-muted-foreground">{placement.platform}</span>{active && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">Editing</span>}</span>
         <span className="mt-0.5 block truncate text-xs font-semibold">{placement.name}</span>
@@ -85,21 +88,28 @@ function PlacementCard({ placement, selected, active, onToggle, onOpen, source, 
   </div>;
 }
 
-function VariantPreviewTile({ id, source, logo, composition, onOpen }: {
-  id: PlacementId; source: RenderImage; logo: RenderImage | null; composition: SocialPackComposition; onOpen: () => void;
+function VariantPreviewTile({ id, source, sourceAsset, logo, composition, onOpen, onFocal, onFocalStart, onFocalEnd }: {
+  id: PlacementId; source: RenderImage; sourceAsset: SocialImageAsset; logo: RenderImage | null; composition: SocialPackComposition; onOpen: () => void; onFocal: (axis: "focalX" | "focalY", value: number) => void; onFocalStart: () => void; onFocalEnd: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const placement = PLACEMENT_BY_ID[id];
+  const settings = effectiveSettings(composition, id);
+  const crop = settings.fit === "crop" ? getCropLoss(sourceAsset.width, sourceAsset.height, placement.width, placement.height) : null;
+  const resolution = getResolutionReport(sourceAsset.width, sourceAsset.height, placement.width, placement.height, settings.fit);
+  const textReduced = getOverlayFontScale(settings, composition, placement.width, placement.height, logo) < 0.75;
   useEffect(() => {
     if (!canvasRef.current) return;
     const settings = effectiveSettings(composition, id);
     const renderSettings = composition.outputFormat === "image/jpeg" && settings.background === null ? { ...settings, background: "#ffffff" } : settings;
     renderPreview(canvasRef.current, source, id, renderSettings, composition, logo, 480);
   }, [composition, id, logo, source]);
-  return <button type="button" onClick={onOpen} className="group min-w-0 overflow-hidden rounded-[var(--radius-control)] border border-border bg-card text-left shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring hover:border-primary/50">
+  return <div className="group min-w-0 overflow-hidden rounded-[var(--radius-control)] border border-border bg-card shadow-[var(--shadow-control)]">
+    <button type="button" onClick={onOpen} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring hover:border-primary/50">
     <div className="checkerboard flex max-h-72 min-h-36 items-center justify-center p-3"><canvas ref={canvasRef} aria-hidden="true" className="max-h-64 max-w-full rounded shadow-sm" style={{ aspectRatio: `${placement.width}/${placement.height}`, width: "auto", height: "auto" }} /></div>
-    <div className="border-t border-border px-3 py-2"><p className="truncate text-xs font-semibold group-hover:text-primary">{placement.platform} · {placement.name}</p><p className="mt-0.5 text-[10px] text-muted-foreground">{placement.width} × {placement.height} px · {ratioText(placement.width, placement.height)}</p></div>
-  </button>;
+    <div className="border-t border-border px-3 py-2"><p className="truncate text-xs font-semibold group-hover:text-primary">{placement.platform} · {placement.name}</p><p className="mt-0.5 text-[10px] text-muted-foreground">{placement.width} × {placement.height} px · {ratioText(placement.width, placement.height)}</p><p className="mt-1 text-[10px] text-muted-foreground">{resolution.upscales ? `Upscales ${resolution.scale.toFixed(2)}×. ` : ""}{crop && crop.percent > 0 ? `Crops ${crop.percent}% ${crop.direction}. ` : ""}{textReduced ? "Text reduced to fit." : ""}</p></div>
+    </button>
+    {settings.fit === "crop" && <div className="space-y-2 border-t border-border px-3 py-2">{(["focalX", "focalY"] as const).map((axis) => <label key={axis} className="block text-xs text-muted-foreground">{axis === "focalX" ? "Horizontal" : "Vertical"} focal point <input aria-label={`${placement.name} ${axis === "focalX" ? "horizontal" : "vertical"} focal point`} type="range" min="0" max="1" step="0.01" value={settings[axis]} onPointerDown={onFocalStart} onPointerUp={onFocalEnd} onPointerCancel={onFocalEnd} onKeyDown={(event) => { if (event.key.startsWith("Arrow")) onFocalStart(); }} onKeyUp={onFocalEnd} onBlur={onFocalEnd} onChange={(event) => onFocal(axis, Number(event.target.value))} className={rangeClass} /></label>)}</div>}
+  </div>;
 }
 
 export function SocialAssetExporterEditor() {
@@ -112,13 +122,15 @@ export function SocialAssetExporterEditor() {
   const [presentationMode, setPresentationMode] = useState(false);
   const [showPackPreview, setShowPackPreview] = useState(false);
   const [acceptUpscale, setAcceptUpscale] = useState(false);
-  const [recoverable, setRecoverable] = useState(false);
+  const [saveState, setSaveState] = useState<"pending" | "saved" | "failed">("pending");
   const [storageReady, setStorageReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [actualSizes, setActualSizes] = useState<StoredOutputSize>({});
   const [exportedCount, setExportedCount] = useState(0);
+  const [partialOutputs, setPartialOutputs] = useState<ArchiveEntry[]>([]);
+  const [brandPresets, setBrandPresets] = useState<BrandPreset[]>([]);
   const sourcePicker = useRef<HTMLInputElement>(null);
   const logoPicker = useRef<HTMLInputElement>(null);
   const projectPicker = useRef<HTMLInputElement>(null);
@@ -128,6 +140,9 @@ export function SocialAssetExporterEditor() {
   const transactionRef = useRef<EditorSnapshot | null>(null);
   const stateRef = useRef<EditorSnapshot>({ composition, assets });
   const hasUserChanges = useRef(false);
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const exportController = useRef<AbortController | null>(null);
+  const saveRevision = useRef(0);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
 
   const sourceAsset = assets.find((asset) => asset.id === composition.sourceId) ?? null;
@@ -149,11 +164,14 @@ export function SocialAssetExporterEditor() {
     return getOverlayFontScale(settings, composition, placement.width, placement.height, logoImage) < 0.75;
   });
   const allOutputsWithinPixels = selectedIds.every((id) => PLACEMENT_BY_ID[id].width * PLACEMENT_BY_ID[id].height <= MAX_OUTPUT_PIXELS) && selectedIds.reduce((pixels, id) => pixels + PLACEMENT_BY_ID[id].width * PLACEMENT_BY_ID[id].height, 0) <= MAX_PACK_OUTPUT_PIXELS;
-  const canExport = Boolean(sourceAsset && sourceImage && (!composition.logoId || logoImage) && selectedIds.length && allOutputsWithinPixels && (!selectedUpscales.length || acceptUpscale) && !busy);
+  const incompatibleFormat = composition.outputFormat === "image/webp" || (composition.outputFormat !== "image/jpeg" && selectedIds.some((id) => PLACEMENT_BY_ID[id].platform === "App Store"));
+  const canExport = Boolean(sourceAsset && sourceImage && (!composition.logoId || logoImage) && selectedIds.length && allOutputsWithinPixels && !incompatibleFormat && (!selectedUpscales.length || acceptUpscale) && !busy);
   const ratioDifference = sourceAsset ? Math.abs(sourceAsset.width / sourceAsset.height - active.width / active.height) : 0;
   const recommendedCropLoss = sourceAsset ? getCropLoss(sourceAsset.width, sourceAsset.height, active.width, active.height) : null;
 
   const applySnapshot = useCallback((snapshot: EditorSnapshot) => {
+    saveRevision.current += 1;
+    setSaveState("pending");
     stateRef.current = snapshot;
     setComposition(snapshot.composition);
     setAssets(snapshot.assets);
@@ -212,6 +230,8 @@ export function SocialAssetExporterEditor() {
 
   useEffect(() => { stateRef.current = { composition, assets }; }, [composition, assets]);
 
+  useEffect(() => { void listBrandPresets().then(setBrandPresets).catch(() => setNotice("Brand presets are unavailable in this browser.")); }, []);
+
   useEffect(() => {
     let cancelled = false;
     for (const asset of assets) {
@@ -234,7 +254,6 @@ export function SocialAssetExporterEditor() {
       if (!activeEffect) return;
       applySnapshot({ composition: draft.composition, assets: draft.assets });
       setImages(Object.fromEntries(loaded.map(({ asset, image }) => [asset.id, { image, width: image.naturalWidth, height: image.naturalHeight }])));
-      setRecoverable(true);
       setNotice("Recovered your last local pack.");
       setStorageReady(true);
     }).catch(() => { if (activeEffect) { setNotice("Local recovery is unavailable in this browser."); setStorageReady(true); } });
@@ -244,8 +263,12 @@ export function SocialAssetExporterEditor() {
 
   useEffect(() => {
     if (!storageReady) return;
+    const revision = saveRevision.current;
     const timer = window.setTimeout(() => {
-      void socialAssetStorage.saveDraft({ key: "active", composition, assets, updatedAt: Date.now() }).then(() => setRecoverable(true)).catch((cause) => setNotice(storageErrorMessage(cause, "Could not save a local recovery copy.")));
+      const draft = { key: "active" as const, composition, assets, updatedAt: Date.now() };
+      saveQueue.current = saveQueue.current.catch(() => undefined).then(() => socialAssetStorage.saveDraft(draft)).then(() => {
+        if (saveRevision.current === revision) setSaveState("saved");
+      }).catch((cause) => { if (saveRevision.current === revision) { setSaveState("failed"); setNotice(storageErrorMessage(cause, "Could not save a local recovery copy.")); } });
     }, 700);
     return () => window.clearTimeout(timer);
   }, [composition, assets, storageReady]);
@@ -280,6 +303,8 @@ export function SocialAssetExporterEditor() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       if (event.key.toLowerCase() === "z" && !event.shiftKey) { event.preventDefault(); undo(); }
       else if (event.key.toLowerCase() === "y" || (event.key.toLowerCase() === "z" && event.shiftKey)) { event.preventDefault(); redo(); }
     }
@@ -356,7 +381,15 @@ export function SocialAssetExporterEditor() {
       const project = await readProjectFile(file);
       commit(project.composition, project.assets);
       setActivePlacement(project.composition.selectedPlacementIds[0]);
-      setNotice("Project opened. Its source images remain local to this device.");
+      let imported = 0;
+      try {
+        const existing = await listBrandPresets();
+        for (const preset of project.brandPresets.slice(0, Math.max(0, MAX_PRESETS - existing.length))) {
+          await saveBrandPreset({ ...preset, id: crypto.randomUUID() }); imported += 1;
+        }
+        setBrandPresets(await listBrandPresets());
+        setNotice(`Project opened. ${imported} brand preset${imported === 1 ? "" : "s"} imported${imported < project.brandPresets.length ? "; remove local presets to make room for the rest" : ""}.`);
+      } catch { setNotice("Project opened, but its brand presets could not be saved locally."); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "This project could not be opened."); }
     finally { setBusy(null); }
   }, [commit]);
@@ -365,8 +398,9 @@ export function SocialAssetExporterEditor() {
     const current = stateRef.current.composition;
     const selected = current.selectedPlacementIds.includes(id);
     if (selected && current.selectedPlacementIds.length <= 1) return setError("Keep at least one placement in the pack.");
-    if (!selected && current.selectedPlacementIds.length >= MAX_PACK_OUTPUTS) return setError("The first release supports up to four placements in one pack.");
+    if (!selected && current.selectedPlacementIds.length >= MAX_PACK_OUTPUTS) return setError(`Choose up to ${MAX_PACK_OUTPUTS} placements per pack.`);
     const next = selected ? current.selectedPlacementIds.filter((placementId) => placementId !== id) : [...current.selectedPlacementIds, id];
+    if (next.reduce((sum, placementId) => sum + PLACEMENT_BY_ID[placementId].width * PLACEMENT_BY_ID[placementId].height, 0) > MAX_PACK_OUTPUT_PIXELS) return setError(`This selection exceeds the ${MAX_PACK_OUTPUT_PIXELS / 1_000_000} megapixel pack limit. Remove a size first.`);
     commit({ ...current, selectedPlacementIds: next });
     if (!next.includes(activePlacement)) setActivePlacement(next[0]);
   }, [activePlacement, commit]);
@@ -375,6 +409,8 @@ export function SocialAssetExporterEditor() {
     const current = stateRef.current;
     const source = current.assets.find((asset) => asset.id === current.composition.sourceId);
     if (!source) return setError("Add a master image before exporting the pack.");
+    if (current.composition.outputFormat !== "image/jpeg" && current.composition.selectedPlacementIds.some((id) => PLACEMENT_BY_ID[id].platform === "App Store")) return setError("Choose JPEG for App Store screenshots. Apple requires images without an alpha channel; JPEG ensures an opaque export.");
+    if (current.composition.outputFormat === "image/webp") return setError("Choose PNG or JPEG for these platform placements; WebP is not listed for the selected formats.");
     if (selectedUpscales.length && !acceptUpscale) return setError("Review the source upscaling warning and confirm before exporting.");
     const loadedSource = images[source.id];
     if (!loadedSource) return setError("The master image is still loading. Try export again in a moment.");
@@ -384,26 +420,66 @@ export function SocialAssetExporterEditor() {
     setError(null);
     setNotice(null);
     setActualSizes({});
+    setPartialOutputs([]);
+    const controller = new AbortController();
+    exportController.current = controller;
     try {
-      const outputs = [];
+      const outputs: ArchiveEntry[] = [];
       const sizeMap: StoredOutputSize = {};
       for (const id of current.composition.selectedPlacementIds) {
+        if (controller.signal.aborted) throw new DOMException("Export cancelled.", "AbortError");
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         const placement = PLACEMENT_BY_ID[id];
         const settings = effectiveSettings(current.composition, id);
         const renderSettings = current.composition.outputFormat === "image/jpeg" && settings.background === null ? { ...settings, background: "#ffffff" } : settings;
         const rendered = await renderVariantBlob(source, loadedSource, id, renderSettings, current.composition, loadedLogo, current.composition.outputFormat, current.composition.quality);
+        const limit = placement.platform === "LinkedIn" ? 5 : placement.platform === "Pinterest" ? 20 : placement.platform === "YouTube" ? 50 : null;
+        if (limit && rendered.blob.size > limit * 1024 * 1024) throw new Error(`${placement.platform} ${placement.name} exceeds ${limit} MB. Choose JPEG or reduce quality and try again.`);
         const extension = current.composition.outputFormat === "image/jpeg" ? "jpg" : current.composition.outputFormat.split("/")[1];
         const base = slugify(current.composition.packName);
         outputs.push({ path: `${placement.platform}/${placement.folder}/${base}__${id}.${extension}`, blob: rendered.blob });
+        setPartialOutputs([...outputs]);
         sizeMap[id] = rendered.blob.size;
         setBusy(`Rendered ${outputs.length} of ${current.composition.selectedPlacementIds.length}…`);
       }
-      const archive = await createZip(outputs);
+      const archive = await createZip(outputs, { signal: controller.signal, onProgress: (done, total) => setBusy(`Packaging ${done} of ${total}…`) });
       saveBlob(archive, `${slugify(current.composition.packName)}-social-assets.zip`);
       setActualSizes(sizeMap);
       setExportedCount(outputs.length);
       setNotice(`Downloaded ${outputs.length} image${outputs.length === 1 ? "" : "s"} in a ${formatBytes(archive.size)} ZIP. Images were rendered directly from the master file.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The image pack could not be exported. Your work is still here."); }
+      setPartialOutputs([]);
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") setNotice("Export cancelled. Completed images are available below.");
+      else setError(cause instanceof Error ? cause.message : "The image pack could not be exported. Your work is still here.");
+    }
+    finally { exportController.current = null; setBusy(null); }
+  }
+
+  async function downloadPartial() {
+    if (!partialOutputs.length) return;
+    setBusy("Packaging completed images…");
+    try { const archive = await createZip(partialOutputs); saveBlob(archive, `${slugify(stateRef.current.composition.packName)}-partial.zip`); setNotice(`Downloaded ${partialOutputs.length} completed images.`); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not package completed images."); }
+    finally { setBusy(null); }
+  }
+
+  async function sendToMockup(batch = false) {
+    const current = stateRef.current;
+    const source = current.assets.find((item) => item.id === current.composition.sourceId);
+    const loaded = source ? images[source.id] : null;
+    const logo = current.composition.logoId ? images[current.composition.logoId] : null;
+    if (!source || !loaded || (current.composition.logoId && !logo)) return setError("Wait for the source and logo to finish loading.");
+    setBusy("Preparing mockup image…");
+    setError(null);
+    try {
+      const placement = PLACEMENT_BY_ID[activePlacement];
+      const result = await renderVariantBlob(source, loaded, activePlacement, effectiveSettings(current.composition, activePlacement), current.composition, logo ?? null, "image/png", 1);
+      const id = crypto.randomUUID();
+      await saveQueue.current.catch(() => undefined);
+      await socialAssetStorage.saveDraft({ key: "active", composition: current.composition, assets: current.assets, updatedAt: Date.now() });
+      await saveMockupTransfer({ id, blob: result.blob, name: `${slugify(current.composition.packName)}-${activePlacement}.png`, packName: current.composition.packName, placementName: `${placement.platform} · ${placement.name}`, createdAt: Date.now() });
+      window.location.assign(`/tools/device-mockups${batch ? "/studio" : ""}?social-transfer=${encodeURIComponent(id)}`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the transfer locally. Download a project and try again."); }
     finally { setBusy(null); }
   }
 
@@ -412,7 +488,8 @@ export function SocialAssetExporterEditor() {
     setBusy("Saving project…");
     setError(null);
     try {
-      const blob = await createProjectFile(current.composition, current.assets);
+      const presets = await listBrandPresets();
+      const blob = await createProjectFile(current.composition, current.assets, presets);
       saveBlob(blob, `${slugify(current.composition.packName)}.socialpack`);
       setNotice(`Saved a ${formatBytes(blob.size)} project file with its source image and settings.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The project file could not be saved."); }
@@ -443,21 +520,35 @@ export function SocialAssetExporterEditor() {
   const formatOptions = useMemo(() => [
     { value: "image/png" as const, label: "PNG · lossless" },
     { value: "image/jpeg" as const, label: "JPEG · lossy" },
-    { value: "image/webp" as const, label: "WebP · lossy" },
-  ], []);
+    ...(composition.outputFormat === "image/webp" ? [{ value: "image/webp" as const, label: "WebP · change to export" }] : []),
+  ], [composition.outputFormat]);
 
-  const detailsPanel = !presentationMode && <aside className="space-y-3 lg:sticky lg:top-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pb-3" aria-label="Pack overview and settings">
-    <section className="rounded-[var(--radius-card)] border border-border bg-card p-3 shadow-[var(--shadow-card)]">
+  const detailsPanel = !presentationMode && <aside id="pack-settings" className="flex scroll-mt-4 flex-col gap-3 lg:sticky lg:top-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pb-3" aria-label="Pack overview and settings">
+    <div className="order-3"><BrandPresetsPanel presets={brandPresets} onSave={async (name) => {
+      const current = stateRef.current;
+      const logo = current.assets.find((item) => item.id === current.composition.logoId) ?? null;
+      try { await saveBrandPreset({ id: crypto.randomUUID(), name, brand: { ...current.composition.brand }, selectedPlacementIds: [...current.composition.selectedPlacementIds], logo }); setBrandPresets(await listBrandPresets()); setNotice("Brand preset saved."); return true; }
+      catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the brand preset."); return false; }
+    }} onApply={(preset) => {
+      const current = stateRef.current;
+      const logo = preset.logo ? { ...preset.logo, id: createAssetId() } : null;
+      const nextAssets = [...current.assets.filter((item) => item.id === current.composition.sourceId), ...(logo ? [logo] : [])];
+      commit({ ...current.composition, brand: { ...preset.brand }, selectedPlacementIds: [...preset.selectedPlacementIds], logoId: logo?.id ?? null }, nextAssets);
+      setActivePlacement(preset.selectedPlacementIds[0]); setNotice(`Applied ${preset.name}.`);
+    }} onUpdate={async (preset) => { const current = stateRef.current; const logo = current.assets.find((item) => item.id === current.composition.logoId) ?? null; try { await saveBrandPreset({ ...preset, brand: { ...current.composition.brand }, selectedPlacementIds: [...current.composition.selectedPlacementIds], logo }); setBrandPresets(await listBrandPresets()); setNotice(`Updated ${preset.name}.`); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update the preset."); } }} onRename={async (preset, name) => { try { await saveBrandPreset({ ...preset, name }); setBrandPresets(await listBrandPresets()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not rename the preset."); } }} onDelete={async (preset) => { try { await deleteBrandPreset(preset.id); setBrandPresets(await listBrandPresets()); } catch { setError("Could not remove the preset."); } }} onReset={() => { const current = stateRef.current; commit({ ...current.composition, brand: createDefaultComposition().brand, logoId: null }, current.assets.filter((item) => item.id === current.composition.sourceId)); setNotice("Current brand reset."); }} /></div>
+    <section id="pack-placements" className="order-1 scroll-mt-4 rounded-[var(--radius-card)] border border-border bg-card p-4 shadow-[var(--shadow-card)]">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Pack overview</h2>
+        <h2 className="text-sm font-semibold">Choose sizes</h2>
         <span className="text-xs text-muted-foreground">{selectedIds.length} of {MAX_PACK_OUTPUTS} selected</span>
       </div>
-      <div className="space-y-2">
+      <p className="mb-2 text-[11px] text-muted-foreground">Up to {MAX_PACK_OUTPUTS} sizes and {MAX_PACK_OUTPUT_PIXELS / 1_000_000} megapixels total. Limits are provisional for browser memory; ZIP limit is 100 MB.</p>
+      {selectedIds.some((id) => PLACEMENT_BY_ID[id].platform === "App Store") && <p className="mb-2 text-[11px] text-muted-foreground">App Store screenshots export as JPEG to ensure no alpha channel. Select JPEG for this pack.</p>}
+      <div tabIndex={0} aria-label="Available sizes" className="max-h-72 space-y-2 overflow-y-auto pr-1 focus-visible:outline-2 focus-visible:outline-ring">
         {SOCIAL_PLACEMENTS.map((placement) => <PlacementCard key={placement.id} placement={placement} selected={selectedIds.includes(placement.id as PlacementId)} active={activePlacement === placement.id} onToggle={() => togglePlacement(placement.id as PlacementId)} onOpen={() => setActivePlacement(placement.id as PlacementId)} source={sourceAsset} composition={composition} actualSize={actualSizes[placement.id]} />)}
       </div>
     </section>
 
-    <section className="rounded-[var(--radius-card)] border border-border bg-card p-3 shadow-[var(--shadow-card)]">
+    <section id="pack-edit" className="order-2 scroll-mt-4 rounded-[var(--radius-card)] border border-border bg-card p-4 shadow-[var(--shadow-card)]">
       <div className="mb-3 flex items-start justify-between gap-2"><div><h2 className="text-sm font-semibold">{active.name}</h2><p className="mt-0.5 text-[11px] text-muted-foreground">{active.platform} · {active.width} × {active.height} px · {ratioText(active.width, active.height)}</p><p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">{active.sourceNote}</p></div><a href={active.sourceUrl} target="_blank" rel="noreferrer" className="shrink-0 text-[10px] text-muted-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">Spec source</a></div>
       <div className="mb-3 grid grid-cols-2 gap-1 rounded-[var(--radius-control)] bg-muted p-1" aria-label="Apply control changes to">
         <button type="button" aria-pressed={controlScope === "all"} onClick={() => setControlScope("all")} className={`min-h-9 rounded-lg px-2 text-xs font-medium ${controlScope === "all" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`}>Shared defaults</button>
@@ -497,7 +588,7 @@ export function SocialAssetExporterEditor() {
             <Field label="Text color"><ColorField label="Text color" value={composition.brand.textColor} onChange={(textColor) => updateField("brand", { ...composition.brand, textColor })} /></Field>
             <Field label="Accent"><ColorField label="Brand accent" value={composition.brand.accentColor} onChange={(accentColor) => updateField("brand", { ...composition.brand, accentColor })} /></Field>
           </div>
-          <Field label="Safe inset" hint={`${composition.brand.safeInset}%`}><input aria-label="Overlay safe inset percent" className={rangeClass} type="range" min="4" max="14" value={composition.brand.safeInset} onPointerDown={beginTransaction} onPointerUp={endTransaction} onKeyDown={(event) => event.key.startsWith("Arrow") && beginTransaction()} onKeyUp={endTransaction} onBlur={endTransaction} onChange={(event) => updateField("brand", { ...composition.brand, safeInset: Number(event.target.value) })} /></Field>
+          <Field label="Design inset" hint={`${composition.brand.safeInset}%`}><input aria-label="Overlay design inset percent" className={rangeClass} type="range" min="4" max="14" value={composition.brand.safeInset} onPointerDown={beginTransaction} onPointerUp={endTransaction} onKeyDown={(event) => event.key.startsWith("Arrow") && beginTransaction()} onKeyUp={endTransaction} onBlur={endTransaction} onChange={(event) => updateField("brand", { ...composition.brand, safeInset: Number(event.target.value) })} /></Field>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => logoPicker.current?.click()}><ImagePlus className="mr-1.5 size-3.5" />{logoAsset ? "Replace logo" : "Add logo"}</Button>
             {logoAsset && <Button type="button" size="sm" variant="ghost" onClick={() => {
@@ -509,7 +600,7 @@ export function SocialAssetExporterEditor() {
           {logoAsset && <Field label="Logo width" hint={`${composition.brand.logoScale}% of output`}><input aria-label="Logo width percentage" className={rangeClass} type="range" min="6" max="24" value={composition.brand.logoScale} onPointerDown={beginTransaction} onPointerUp={endTransaction} onKeyDown={(event) => event.key.startsWith("Arrow") && beginTransaction()} onKeyUp={endTransaction} onBlur={endTransaction} onChange={(event) => updateField("brand", { ...composition.brand, logoScale: Number(event.target.value) })} /></Field>}
           </div>
         </details>
-        <details className="social-details group border-t border-border pt-3">
+        <details id="pack-export-settings" className="social-details group scroll-mt-4 border-t border-border pt-3" open={incompatibleFormat || undefined}>
           <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-1 py-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><span>Export format <span className="ml-1 font-normal text-muted-foreground">{composition.outputFormat.split("/")[1].toUpperCase()}</span></span><ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
           <div className="mt-2 space-y-2">
           <Field label="Image format"><select aria-label="Image output format" className={inputClass} value={composition.outputFormat} onChange={(event) => updateField("outputFormat", event.target.value as OutputMimeType)}>{formatOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
@@ -524,16 +615,16 @@ export function SocialAssetExporterEditor() {
     </section>
   </aside>;
 
-  const targetChecker = <div className="flex flex-wrap gap-2" role="group" aria-label="Output variants">
+  const targetChecker = <div className="flex max-w-full gap-2 overflow-x-auto py-1" role="group" aria-label="Output variants" tabIndex={0}>
     {selectedIds.map((id) => {
       const item = PLACEMENT_BY_ID[id];
-      return <button key={id} type="button" aria-current={activePlacement === id ? "true" : undefined} onClick={() => setActivePlacement(id)} className={`flex min-h-11 min-w-20 flex-col items-center justify-center rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${activePlacement === id ? "border-primary bg-primary/8 text-primary" : "border-border bg-card text-muted-foreground hover:bg-muted"}`}>
+      return <button key={id} type="button" aria-label={`${item.platform} ${item.name}, ${item.width} by ${item.height} pixels`} aria-pressed={activePlacement === id} onClick={() => setActivePlacement(id)} className={`flex min-h-11 min-w-20 shrink-0 flex-col items-center justify-center rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${activePlacement === id ? "border-primary bg-accent text-accent-foreground" : "border-border bg-card text-muted-foreground hover:bg-muted"}`}>
         <span className="font-semibold">{item.platform}</span><span>{item.width} × {item.height}</span>
       </button>;
     })}
   </div>;
 
-  const safeGuides = showGuides && sourceImage ? `${composition.brand.safeInset}% inset guide on preview only` : "Preview guides off";
+  const safeGuides = showGuides && sourceImage ? `${composition.brand.safeInset}% design inset guide (not a platform safe zone)` : "Preview guides off";
   const statusColor = error ? "border-destructive/40 bg-destructive/5 text-destructive" : "border-primary/20 bg-primary/5 text-foreground";
 
   return <div className="min-h-screen bg-background pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-0">
@@ -552,6 +643,7 @@ export function SocialAssetExporterEditor() {
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <input aria-label="Pack name" value={composition.packName} maxLength={120} onFocus={beginTransaction} onBlur={(event) => { if (!event.currentTarget.value.trim()) updateField("packName", "Social asset pack"); endTransaction(); }} onChange={(event) => updateField("packName", event.target.value)} className="min-w-0 max-w-full border-0 bg-transparent p-0 text-xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:text-2xl" />
             <span className="rounded-full border border-border px-2 py-1 text-[10px] text-muted-foreground">{selectedIds.length} placements</span>
+            <span role="status" className="text-xs text-muted-foreground">{saveState === "saved" ? "Saved in this browser" : saveState === "failed" ? "Local save failed · download a project" : "Saving changes…"}</span>
           </div>
           <p className="mt-1 max-w-2xl text-xs text-muted-foreground">Turn one master image into a reviewed set for social placements.</p>
         </div>
@@ -565,6 +657,13 @@ export function SocialAssetExporterEditor() {
           <Button type="button" onClick={exportPack} disabled={!canExport} aria-label="Download selected social assets as a ZIP"><ArrowDownToLine className="mr-1.5 size-4" />Download set</Button>
         </div>
       </div>
+
+      {!presentationMode && <nav aria-label="Pack sections" className="mb-3 flex gap-2 overflow-x-auto text-xs lg:hidden"><a href="#pack-placements" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Choose sizes</a><a href="#pack-edit" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Edit size</a><a href="#pack-checks" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Download checks</a></nav>}
+
+      {error && <div role="alert" className={`mb-3 flex items-start gap-2 rounded-[var(--radius-control)] border px-3 py-2.5 text-sm ${statusColor}`}><CircleAlert className="mt-0.5 size-4 shrink-0" /><p className="flex-1">{error}</p><button type="button" onClick={() => setError(null)} className="underline">Dismiss</button></div>}
+      {notice && !error && <div role="status" className={`mb-3 flex items-start gap-2 rounded-[var(--radius-control)] border px-3 py-2.5 text-sm ${statusColor}`}><Check className="mt-0.5 size-4 shrink-0" /><p className="flex-1">{notice}</p><button type="button" onClick={() => setNotice(null)} className="underline">Dismiss</button></div>}
+      {busy && <div role="status" aria-live="polite" className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-border bg-muted/50 px-3 py-2.5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{busy}{exportController.current && <Button type="button" size="sm" variant="outline" onClick={() => exportController.current?.abort()}>Cancel after current step</Button>}</div>}
+      {!busy && partialOutputs.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-border bg-card p-3 text-sm"><span>{partialOutputs.length} images completed in the last attempt.</span><Button type="button" size="sm" variant="outline" onClick={() => void downloadPartial()}>Download completed images</Button><Button type="button" size="sm" variant="ghost" onClick={() => setPartialOutputs([])}>Clear</Button></div>}
 
       <div className={`grid items-start gap-3 ${presentationMode ? "lg:grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_minmax(300px,340px)]"}`}>
         <section className="order-1 min-w-0" aria-label="Output preview">
@@ -588,7 +687,9 @@ export function SocialAssetExporterEditor() {
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2.5 sm:px-4">
               {targetChecker}
-              <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {sourceImage && <Button type="button" variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => void sendToMockup()}>Send to mockup</Button>}
+                {sourceImage && <Button type="button" variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => void sendToMockup(true)}>Send to batch</Button>}
                 {sourceImage && <Button type="button" variant="outline" size="sm" onClick={() => sourcePicker.current?.click()}><Upload className="mr-1 size-3.5" />{sourceAsset?.name ? "Replace master" : "Add master"}</Button>}
                 <span className="hidden sm:inline">{active.width} × {active.height} px · {ratioText(active.width, active.height)}</span>
               </div>
@@ -597,28 +698,26 @@ export function SocialAssetExporterEditor() {
 
           {showPackPreview && <section className="mt-3 rounded-[var(--radius-card)] border border-border bg-card p-3 shadow-[var(--shadow-card)]" aria-label="Whole pack preview">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold">Whole pack</h3><p className="text-[11px] text-muted-foreground">Each preview is rendered from the master image.</p></div><span className="text-[11px] text-muted-foreground">{selectedIds.length} outputs</span></div>
-            {sourceImage ? <div className="grid gap-2 lg:grid-cols-2 xl:grid-cols-4">{selectedIds.map((id) => <VariantPreviewTile key={id} id={id} source={sourceImage} logo={logoImage} composition={composition} onOpen={() => { setActivePlacement(id); setShowPackPreview(false); }} />)}</div> : <p className="rounded-lg bg-muted/50 p-4 text-xs text-muted-foreground">Add the master image to preview this pack.</p>}
+            {sourceImage && sourceAsset ? <div className="grid gap-2 lg:grid-cols-2 xl:grid-cols-4">{selectedIds.map((id) => <VariantPreviewTile key={id} id={id} source={sourceImage} sourceAsset={sourceAsset} logo={logoImage} composition={composition} onOpen={() => { setActivePlacement(id); setControlScope("variant"); setShowPackPreview(false); }} onFocalStart={beginTransaction} onFocalEnd={endTransaction} onFocal={(axis, value) => { const current = stateRef.current.composition; commit({ ...current, overrides: { ...current.overrides, [id]: { ...current.overrides[id], [axis]: value } } }); }} />)}</div> : <p className="rounded-lg bg-muted/50 p-4 text-xs text-muted-foreground">Add the master image to preview this pack.</p>}
           </section>}
 
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <div className="mt-3">
             {sourceAsset ? <div className="rounded-[var(--radius-control)] border border-border bg-card px-3 py-2.5">
               <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-xs font-semibold">{sourceAsset.name}</p><p className="mt-0.5 text-[11px] text-muted-foreground">Master · {sourceAsset.width} × {sourceAsset.height} px · {formatBytes(sourceAsset.blob.size)}</p></div><Check className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-label="Master image ready" /></div>
               {assetTotalBytes(assets) > MAX_PROJECT_ASSET_BYTES * 0.8 && <p className="mt-1 text-[10px] text-amber-700 dark:text-amber-300">Project images approach the 50 MB portable project limit.</p>}
             </div> : <div className="rounded-[var(--radius-control)] border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">No master image selected.</div>}
-            <div className="rounded-[var(--radius-control)] border border-border bg-card px-3 py-2.5">
-              <p className="text-xs font-semibold">Preview and export</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">Lossless PNG can preserve rendered pixels. Resize, crop, overlays and lossy conversion change image data. Export renders each size from the master image.</p>
-            </div>
           </div>
         </section>
 
         {!presentationMode && <div className="order-3 min-w-0">{detailsPanel}</div>}
       </div>
 
-      {!presentationMode && <section className="mt-3 rounded-[var(--radius-card)] border border-border bg-card p-3" aria-label="Pack status and quality checks">
+      {!presentationMode && <section id="pack-checks" className="mt-3 scroll-mt-4 rounded-[var(--radius-card)] border border-border bg-card p-4" aria-label="Pack status and quality checks">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold">Before you download</h2>
+            <p className="mt-1 text-xs text-muted-foreground">{selectedIds.length} images · {composition.outputFormat.replace("image/", "").toUpperCase()} · dimensions are listed for each selected size.</p>
+            {incompatibleFormat && <p className="mt-2 text-xs text-warning-foreground">{composition.outputFormat === "image/webp" ? "Choose PNG or JPEG to export these placements." : "Choose JPEG for App Store screenshots."} <a href="#pack-export-settings" className="font-medium underline">Change format</a></p>}
             {!sourceAsset ? <p className="mt-1 text-xs text-muted-foreground">Add a master image to check the selected placements.</p> : <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
               {selectedIds.map((id) => {
                 const placement = PLACEMENT_BY_ID[id];
@@ -636,9 +735,6 @@ export function SocialAssetExporterEditor() {
         </div>
       </section>}
 
-      {error && <div role="alert" className={`mt-3 flex items-start gap-2 rounded-[var(--radius-control)] border px-3 py-2.5 text-xs ${statusColor}`}><CircleAlert className="mt-0.5 size-4 shrink-0" /><p>{error}</p></div>}
-      {notice && !error && <div role="status" className={`mt-3 flex items-start gap-2 rounded-[var(--radius-control)] border px-3 py-2.5 text-xs ${statusColor}`}><Check className="mt-0.5 size-4 shrink-0" /><p>{notice}{recoverable && <span className="ml-1 text-muted-foreground">A recovery copy is saved in this browser.</span>}</p></div>}
-      {busy && <div role="status" aria-live="polite" className="mt-3 flex items-center gap-2 rounded-[var(--radius-control)] border border-border bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{busy}</div>}
 
     {!presentationMode && <div className="mt-3 flex flex-wrap gap-2 lg:hidden">
         <Button type="button" variant="outline" className="min-h-11" onClick={() => projectPicker.current?.click()}><FileUp className="mr-1.5 size-4" />Open project</Button>
@@ -653,8 +749,8 @@ export function SocialAssetExporterEditor() {
     {!presentationMode && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
       <div className="mx-auto flex max-w-lg gap-2">
         <Button type="button" variant="outline" className="min-h-11" aria-label="Undo" title="Undo" disabled={!historyState.canUndo} onClick={undo}><Undo2 /></Button>
-        <Button type="button" variant="outline" className="min-h-11" onClick={() => setPresentationMode(true)}><Eye className="mr-1 size-4" />Preview</Button>
-        <Button type="button" className="min-h-11 flex-1" disabled={!canExport} onClick={exportPack}><ArrowDownToLine className="mr-1.5 size-4" />Download {selectedIds.length} sizes</Button>
+        <Button type="button" variant="outline" className="min-h-11" aria-label="Preview only" onClick={() => setPresentationMode(true)}><Eye className="size-4" /><span className="ml-1 hidden min-[400px]:inline">Preview</span></Button>
+        <Button type="button" className="min-h-11 min-w-0 flex-1" disabled={!canExport} onClick={exportPack}><ArrowDownToLine className="mr-1.5 size-4" />Download ({selectedIds.length})</Button>
       </div>
     </div>}
   </div>;

@@ -11,9 +11,11 @@ export function createGifEncoderSession(options: {
   height: number;
   totalFrames: number;
   loop: boolean;
+  signal: AbortSignal;
   onProgress: (completed: number, total: number) => void;
 }): Promise<GifEncoderSession> {
   return new Promise((resolve, reject) => {
+    if (options.signal.aborted) return reject(new DOMException("GIF creation cancelled.", "AbortError"));
     const worker = new Worker(new URL("./gif-encoder.worker.ts", import.meta.url), { type: "module" });
     let ready = false;
     let closed = false;
@@ -21,24 +23,33 @@ export function createGifEncoderSession(options: {
     let frameReject: ((error: Error) => void) | null = null;
     let finishResolve: ((blob: Blob) => void) | null = null;
     let finishReject: ((error: Error) => void) | null = null;
+    const startupTimer = window.setTimeout(() => fail(new Error("The GIF encoder took too long to start. Try again or reload this page.")), 30_000);
 
     const terminate = () => {
       if (closed) return;
       closed = true;
+      window.clearTimeout(startupTimer);
+      options.signal.removeEventListener("abort", onAbort);
       worker.terminate();
     };
 
     const fail = (error: Error) => {
+      if (closed) return;
       if (!ready) reject(error);
       frameReject?.(error);
       finishReject?.(error);
       terminate();
     };
 
-    worker.onerror = (event) => fail(new Error(event.message || "The GIF encoder could not start."));
+    const onAbort = () => fail(new DOMException("GIF creation cancelled.", "AbortError"));
+    options.signal.addEventListener("abort", onAbort, { once: true });
+
+    worker.onerror = (event) => fail(new Error(event.message || "The GIF encoder stopped. Try a smaller output."));
+    worker.onmessageerror = () => fail(new Error("The GIF encoder could not read a frame. Try creating the GIF again."));
     worker.onmessage = (event: MessageEvent<EncoderResponse>) => {
       const message = event.data;
       if (message.type === "ready") {
+        window.clearTimeout(startupTimer);
         ready = true;
         resolve({
           addFrame: (pixels, delay) => new Promise<void>((frameResolvePromise, frameRejectPromise) => {
@@ -46,14 +57,16 @@ export function createGifEncoderSession(options: {
             frameResolve = frameResolvePromise;
             frameReject = frameRejectPromise;
             const request: EncoderRequest = { type: "frame", pixels, delay };
-            worker.postMessage(request, [pixels.buffer as ArrayBuffer]);
+            try { worker.postMessage(request, [pixels.buffer as ArrayBuffer]); }
+            catch { fail(new Error("The frame could not be sent to the GIF encoder. Try a smaller output.")); }
           }),
           finish: () => new Promise<Blob>((finishResolvePromise, finishRejectPromise) => {
             if (closed) return finishRejectPromise(new Error("GIF encoding was cancelled."));
             finishResolve = finishResolvePromise;
             finishReject = finishRejectPromise;
             const request: EncoderRequest = { type: "finish" };
-            worker.postMessage(request);
+            try { worker.postMessage(request); }
+            catch { fail(new Error("The GIF could not be finalized. Try creating it again.")); }
           }),
           cancel: () => {
             fail(new Error("GIF encoding was cancelled."));
@@ -86,7 +99,8 @@ export function createGifEncoderSession(options: {
       totalFrames: options.totalFrames,
       loop: options.loop,
     };
-    worker.postMessage(request);
+    try { worker.postMessage(request); }
+    catch { fail(new Error("The GIF encoder could not start. Try creating the GIF again.")); }
   });
 }
 

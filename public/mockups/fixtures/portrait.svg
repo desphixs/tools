@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1600" viewBox="0 0 900 1600">
+  <rect width="900" height="1600" fill="#f7f5ef"/><rect x="8" y="8" width="884" height="1584" fill="none" stroke="#d31338" stroke-width="16"/>
+  <path d="M450 0V1600M0 800H900" stroke="#333" stroke-width="5"/><circle cx="450" cy="800" r="230" fill="#1264ac"/><text x="450" y="815" text-anchor="middle" font-family="sans-serif" font-size="54" fill="white">PORTRAIT</text>
+</svg>

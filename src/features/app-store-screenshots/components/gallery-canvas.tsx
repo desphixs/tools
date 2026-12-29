@@ -47,21 +47,35 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
   const gestureRef = useRef<TransformGesture | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageCacheRef = useRef(new Map<string, Promise<HTMLImageElement>>());
+  const pendingTransform = useRef<{ element: GalleryElement; transform: ElementTransform } | null>(null);
+  const transformFrame = useRef<number | null>(null);
   const [elements, setElements] = useState<RenderedElement[]>([]);
   const [guides, setGuides] = useState({ vertical: false, horizontal: false });
   const spec = getScreenshotSpec(project.specId);
   const dimensions = spec ? getSpecDimensions(spec, project.orientation) : { width: 1179, height: 2556 };
+
+  useEffect(() => () => {
+    if (transformFrame.current !== null) window.cancelAnimationFrame(transformFrame.current);
+    pendingTransform.current = null;
+    imageCacheRef.current.clear();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d", { alpha: false });
     if (!canvas || !ctx) return () => { cancelled = true; };
-    canvas.width = dimensions.width; canvas.height = dimensions.height;
+    const previewScale = Math.min(1, 1400 / Math.max(dimensions.width, dimensions.height));
+    const previewWidth = Math.max(1, Math.round(dimensions.width * previewScale));
+    const previewHeight = Math.max(1, Math.round(dimensions.height * previewScale));
+    if (canvas.width !== previewWidth) canvas.width = previewWidth;
+    if (canvas.height !== previewHeight) canvas.height = previewHeight;
+    ctx.setTransform(previewWidth / dimensions.width, 0, 0, previewHeight / dimensions.height, 0, 0);
+    for (const url of imageCacheRef.current.keys()) if (url !== sourceUrl && url !== backgroundUrl) imageCacheRef.current.delete(url);
     if (!screen || !sourceUrl) {
-      ctx.fillStyle = project.style.backgroundStart; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "rgba(90,82,110,.12)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      setElements([]); onElements?.([]); onUnsafeElements?.([]); onOverflow(false); return () => { cancelled = true; };
+      ctx.fillStyle = project.style.backgroundStart; ctx.fillRect(0, 0, dimensions.width, dimensions.height);
+      ctx.fillStyle = "rgba(90,82,110,.12)"; ctx.fillRect(0, 0, dimensions.width, dimensions.height);
+      queueMicrotask(() => { if (!cancelled) { setElements([]); onElements?.([]); onUnsafeElements?.([]); onOverflow(false); } }); return () => { cancelled = true; };
     }
     const loadImage = (url: string) => {
       let pending = imageCacheRef.current.get(url);
@@ -138,7 +152,7 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
       const centerY = gesture.startTransform.centerY + (event.clientY - gesture.startY) / bounds.height * 100;
       const vertical = Math.abs(centerX - 50) < 1.2;
       const horizontal = Math.abs(centerY - 50) < 1.2;
-      setGuides({ vertical, horizontal });
+      setGuides((current) => current.vertical === vertical && current.horizontal === horizontal ? current : { vertical, horizontal });
       transform = {
         ...transform,
         centerX: Math.min(200, Math.max(-100, vertical ? 50 : centerX)),
@@ -154,11 +168,19 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
       const rotation = ((rawRotation + 180) % 360 + 360) % 360 - 180;
       transform = { ...transform, rotation };
     }
-    onTransform(gesture.element, transform);
+    pendingTransform.current = { element: gesture.element, transform };
+    if (transformFrame.current === null) transformFrame.current = window.requestAnimationFrame(() => {
+      transformFrame.current = null;
+      const pending = pendingTransform.current; pendingTransform.current = null;
+      if (pending) onTransform(pending.element, pending.transform);
+    });
   };
 
   const finishGesture = (event: PointerEvent<HTMLDivElement>) => {
     if (!gestureRef.current || gestureRef.current.pointerId !== event.pointerId) return;
+    if (transformFrame.current !== null) { window.cancelAnimationFrame(transformFrame.current); transformFrame.current = null; }
+    const pending = pendingTransform.current; pendingTransform.current = null;
+    if (pending) onTransform?.(pending.element, pending.transform);
     gestureRef.current = null;
     setGuides({ vertical: false, horizontal: false });
     if (wrapperRef.current?.hasPointerCapture(event.pointerId)) wrapperRef.current.releasePointerCapture(event.pointerId);
@@ -179,8 +201,8 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
     onTransformEnd?.();
   };
 
-  return <div ref={wrapperRef} className="relative inline-block max-h-[54dvh] max-w-full touch-none sm:max-h-[62vh]" onPointerMove={handlePointerMove} onPointerUp={finishGesture} onPointerCancel={finishGesture}>
-    <canvas ref={canvasRef} aria-label={screen ? `Preview of screen ${project.screens.findIndex((item) => item.id === screen.id) + 1}` : "Empty screenshot preview"} className="block max-h-[54dvh] max-w-full rounded-[var(--radius-control)] object-contain shadow-[var(--shadow-control)] sm:max-h-[62vh]" />
+  return <div ref={wrapperRef} className="relative inline-block max-h-[52dvh] max-w-full touch-none lg:max-h-[68vh]" onPointerMove={handlePointerMove} onPointerUp={finishGesture} onPointerCancel={finishGesture}>
+    <canvas ref={canvasRef} aria-label={screen ? `Preview of screen ${project.screens.findIndex((item) => item.id === screen.id) + 1}` : "Empty screenshot preview"} className="block max-h-[52dvh] max-w-full rounded-[var(--radius-control)] object-contain shadow-[var(--shadow-control)] lg:max-h-[68vh]" />
     {interactive && screen && elements.length > 0 && <div className="pointer-events-none absolute inset-0" role="group" aria-label="Selectable screenshot elements">
       {guides.vertical && <div aria-hidden="true" className="absolute inset-y-0 left-1/2 z-40 border-l border-dashed border-primary/70" />}
       {guides.horizontal && <div aria-hidden="true" className="absolute inset-x-0 top-1/2 z-40 border-t border-dashed border-primary/70" />}
@@ -196,11 +218,11 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
             else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectElement?.(element.type); }
           }} className={`pointer-events-auto absolute inset-0 rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${selected ? "border-2 border-primary bg-primary/5" : "border border-transparent hover:border-primary/60"}`} />
           {selected && <>
-            <button type="button" aria-label={`Resize ${label} from bottom right`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -bottom-3 -right-3 size-6 cursor-nwse-resize rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-ring" />
-            <button type="button" aria-label={`Resize ${label} from top left`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -left-3 -top-3 size-6 cursor-nwse-resize rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-ring" />
-            <button type="button" aria-label={`Resize ${label} from top right`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -right-3 -top-3 size-6 cursor-nesw-resize rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-ring" />
-            <button type="button" aria-label={`Resize ${label} from bottom left`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -bottom-3 -left-3 size-6 cursor-nesw-resize rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-ring" />
-            <button type="button" aria-label={`Rotate ${label}`} onPointerDown={(event) => startGesture(element.type, "rotate", event)} className="pointer-events-auto absolute -left-3 -top-9 flex size-6 cursor-grab items-center justify-center rounded-full border-2 border-primary bg-background text-primary shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-ring"><RotateCw className="size-3.5" /></button>
+            <button type="button" aria-label={`Resize ${label} from bottom right`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -bottom-5 -right-5 flex size-10 cursor-nwse-resize items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"><span aria-hidden="true" className="size-4 rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)]" /></button>
+            <button type="button" aria-label={`Resize ${label} from top left`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -left-5 -top-5 flex size-10 cursor-nwse-resize items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"><span aria-hidden="true" className="size-4 rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)]" /></button>
+            <button type="button" aria-label={`Resize ${label} from top right`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -right-5 -top-5 flex size-10 cursor-nesw-resize items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"><span aria-hidden="true" className="size-4 rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)]" /></button>
+            <button type="button" aria-label={`Resize ${label} from bottom left`} onPointerDown={(event) => startGesture(element.type, "resize", event)} className="pointer-events-auto absolute -bottom-5 -left-5 flex size-10 cursor-nesw-resize items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"><span aria-hidden="true" className="size-4 rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)]" /></button>
+            <button type="button" aria-label={`Rotate ${label}`} onPointerDown={(event) => startGesture(element.type, "rotate", event)} className="pointer-events-auto absolute -left-5 -top-12 flex size-10 cursor-grab items-center justify-center rounded-full text-primary focus-visible:outline-2 focus-visible:outline-ring"><span className="flex size-6 items-center justify-center rounded-full border-2 border-primary bg-background shadow-[var(--shadow-control)]"><RotateCw className="size-3.5" /></span></button>
             <span aria-hidden="true" className="pointer-events-none absolute -left-px -top-4 h-2 w-px bg-primary" />
           </>}
         </div>;

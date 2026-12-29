@@ -1,0 +1,22 @@
+# Video mockups and release checks
+
+## Video workflow
+
+Open **Video mockups** from the mockup library, choose a scene and an MP4 or WebM screen recording, then set the clip boundaries, crop, lighting, and output settings. The playhead selects the PNG poster frame. Multiple-screen templates use the same video and crop on every screen. Isolated devices can use the same background and shadow controls as still mockups; photographic scenes keep their original backgrounds. PNG posters can be transparent. Video export requires an opaque background because transparency is not reliably preserved by the available browser encoders.
+
+The input limit is 80 MB, 10 minutes, 3840 pixels on either side, and 8,294,400 pixels per frame. An exported clip must be between 0.2 and 30 seconds. Output uses the selected scene aspect ratio, a maximum side of 960 or 1280 pixels without upscaling a smaller scene, and a canvas stream of up to 24 fps. Encoded output is capped at 160 MB. Export is real time; keep the tab visible, and expect possible frame drops on slow devices or complex scenes. Cancelling stops processing and discards the partial result.
+
+The browser must decode the input codec and support canvas capture and MediaRecorder for the chosen output container. WebM and MP4 appear only when the browser reports an encoder for them; support for a container does not guarantee support for every codec or source. Optional source audio uses Web Audio and a compatible encoder; a silent input remains silent. Audio, video timing, and encoder behavior vary by browser and need verification before release. If audio or encoding is unavailable, disable audio or try another format or current desktop browser. PNG poster export may work even when video export is unavailable.
+
+The source video is processed locally in the browser and is not uploaded by this workflow. The video and its edits are held in memory and are not restored after leaving the page. Download the video or poster before leaving. A download message means the browser was asked to start a download; confirm it in the browser's downloads.
+
+## Release-verification plan
+
+These checks are pending. They have not been run as part of the implementation work.
+
+1. Run the repository's applicable automated checks, including catalog validation, lint, type checking, build, and meaningful tests for geometry, masks, crop bounds, project migration, composition ordering, ZIP contents and partial failure handling. Record failures and fixes rather than treating a successful build as visual approval.
+2. Review each catalog scene at full resolution with light, dark, high-contrast and mismatched-aspect screenshots. Inspect corners, edge halos, masks, occlusion layers, lighting, transparent backgrounds, shadows, output crops, and preview/export consistency for PNG and JPEG.
+3. Exercise single-device and studio flows: upload, paste, replace, remove, fit, fill, pan, undo/redo, draft recovery, project reopen and missing or conflicting templates. Include custom templates, multi-device order, duplication, alignments, layouts, transparent output, batch partial failures and individual result downloads. Check size and memory errors with representative large inputs.
+4. In supported desktop browsers and available mobile browsers, use locally supplied recordings with and without audio. Check input codec failures, short and long clips, trim boundaries including late portions of a source, play/pause and seeking, poster frame accuracy, both output containers where offered, cancellation, hidden-tab interruption, source-audio inclusion, and silent export. Compare exported duration, frame cadence, audio/video synchronization, and start/end behavior with the source. Review small and high-detail scenes at both export sizes and capture dropped-frame and resource-use observations.
+5. Review desktop, tablet and mobile layouts in light and dark themes. Complete each flow with keyboard and non-dragging pointer controls, visible focus, readable labels and feedback. Check local-storage-unavailable and download-blocked cases without relying on a browser download-start event as proof of a saved file.
+6. Document the browsers, operating systems, devices, source formats, output formats, known failures, and practical performance limits actually observed. Review representative tasks with users, resolve release blockers, and update this document and the asset/license notes before shipping.
