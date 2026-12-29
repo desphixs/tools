@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import Link from "next/link";
 import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { GalleryCanvas } from "./components/gallery-canvas";
+import { LayoutPicker } from "./components/layout-picker";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, Eye, FileImage, FolderOpen,
   ImagePlus, LoaderCircle, Redo2, RotateCcw, Trash2, Undo2, Upload, X,
@@ -771,10 +772,7 @@ export function AppStoreScreenshotsEditor() {
                 </div>
 
                 {tab === "design" ? <div className="space-y-4" role="tabpanel">
-                  <Field label="Layout"><select className={selectClass} value={project.layout} onChange={(event) => { setSelectedElement(null); setTab("design"); commit((current) => ({ ...current, layout: event.target.value as GalleryProject["layout"] })); }}>
-                    <option value="full-bleed">Full-bleed</option><option value="device-frame">Device frame</option><option value="caption-led">Caption-led</option>
-                  </select></Field>
-                  <p className="-mt-2 text-[11px] text-muted-foreground">{project.layout === "full-bleed" ? "Screenshot fills the canvas with a readable headline overlay." : project.layout === "caption-led" ? "Copy sits above a large screenshot panel." : project.family === "ipad" ? "Your screen sits inside a clean tablet frame." : "Your screen sits inside a clean phone frame."}</p>
+                  <LayoutPicker value={project.layout} disabled={!!busy} onChange={(layout) => { setSelectedElement(null); setTab("design"); commit((current) => ({ ...current, layout })); }} />
                   <Field label="Headline"><Input maxLength={120} value={project.style.title} onChange={(event) => changeStyle({ title: event.target.value })} /></Field>
                   <Field label="Subtitle"><Input maxLength={200} value={project.style.subtitle} onChange={(event) => changeStyle({ subtitle: event.target.value })} /></Field>
                   <div className="grid grid-cols-2 gap-3">
