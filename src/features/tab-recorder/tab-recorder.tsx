@@ -57,15 +57,11 @@ export function TabRecorder() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
 
-  const chooseTab = async () => {
+  const chooseSource = async () => {
     setError(""); setNotice("");
-    if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) { setError("Tab recording is unavailable here. Try Chrome or Edge on a desktop over HTTPS."); return; }
+    if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) { setError("Screen recording is unavailable here. Try Chrome or Edge on a desktop over HTTPS."); return; }
     try {
-      const chosen = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "browser", frameRate: 30 }, audio });
-      if (chosen.getVideoTracks()[0]?.getSettings().displaySurface !== "browser") {
-        chosen.getTracks().forEach((track) => track.stop());
-        throw new Error("Choose a browser tab in the sharing dialog, then try again.");
-      }
+      const chosen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio });
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = chosen; setStream(chosen); setResult(null); setResultUrl(""); setClips([]); setHasAudio(chosen.getAudioTracks().length > 0); setInGap(false);
       chosen.getVideoTracks()[0].addEventListener("ended", () => {
@@ -73,8 +69,8 @@ export function TabRecorder() {
         chosen.getTracks().forEach((track) => track.stop());
         if (streamRef.current === chosen) { streamRef.current = null; setStream(null); }
       }, { once: true });
-      if (audio && !chosen.getAudioTracks().length) setNotice("Tab audio was not shared. Select the audio option in the browser dialog if you need it.");
-    } catch (cause) { if (!(cause instanceof DOMException && cause.name === "NotAllowedError")) setError(cause instanceof Error ? cause.message : "Could not share that tab."); }
+      if (audio && !chosen.getAudioTracks().length) setNotice("Audio was not shared. Audio availability depends on the source, browser, and operating system.");
+    } catch (cause) { if (!(cause instanceof DOMException && cause.name === "NotAllowedError")) setError(cause instanceof Error ? cause.message : "Could not share that screen or window."); }
   };
 
   const start = () => {
@@ -107,14 +103,14 @@ export function TabRecorder() {
       const source = await loadVideo(result);
       URL.revokeObjectURL(source.url);
       if (source.width === crop.width && source.height === crop.height && (!clips.length || isUncutTimeline(clips, source.duration))) {
-        downloadBlob(result, `tab-recording-${crop.width}x${crop.height}.${result.type.includes("mp4") ? "mp4" : "webm"}`);
+        downloadBlob(result, `screen-recording-${crop.width}x${crop.height}.${result.type.includes("mp4") ? "mp4" : "webm"}`);
         setNotice("Recording downloaded.");
         return;
       }
       const id = "recording";
       const composition = cropComposition(id, source.width, source.height, crop, false);
       const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], clips: clips.length && !isUncutTimeline(clips, source.duration) ? clips : undefined, signal: controller.signal, onProgress: (value) => setProgress(Math.round(value * 100)) });
-      downloadBlob(blob, `tab-recording-${crop.width}x${crop.height}.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+      downloadBlob(blob, `screen-recording-${crop.width}x${crop.height}.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       setNotice("Recording downloaded.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the recording."); }
     finally { abortRef.current = null; setBusy(false); }
@@ -149,7 +145,7 @@ export function TabRecorder() {
         if (handoffBlob.size > MAX_VIDEO_BYTES) throw new Error("The edited recording is larger than 80 MB. Download it or record a shorter clip before styling.");
       }
       const id = createAssetId();
-      await framecraftStorage.saveAsset({ id, blob: handoffBlob, name: "Tab recording", mimeType: handoffBlob.type, width: source.width, height: source.height, updatedAt: Date.now(), ...(!hasGaps && clips.length && !isUncutTimeline(clips, source.duration) ? { timeline: clips } : {}) });
+      await framecraftStorage.saveAsset({ id, blob: handoffBlob, name: "Screen recording", mimeType: handoffBlob.type, width: source.width, height: source.height, updatedAt: Date.now(), ...(!hasGaps && clips.length && !isUncutTimeline(clips, source.duration) ? { timeline: clips } : {}) });
       sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ id, crop }));
       if (draft) await framecraftStorage.clearDraft();
       router.push("/tools/framecraft");
@@ -158,15 +154,15 @@ export function TabRecorder() {
   };
 
   return <div className="min-h-screen bg-background text-foreground">
-    <header className="flex h-14 items-center gap-3 border-b px-4 sm:px-6"><Link href="/" aria-label="Back to tools"><ArrowLeft className="size-4" /></Link><ToolBrandMark /><h1 className="text-sm font-semibold">Tab Recorder</h1></header>
+    <header className="flex h-14 items-center gap-3 border-b px-4 sm:px-6"><Link href="/" aria-label="Back to tools"><ArrowLeft className="size-4" /></Link><ToolBrandMark /><h1 className="text-sm font-semibold">Screen Recorder</h1></header>
     <main className="mx-auto grid max-w-6xl gap-6 p-4 sm:p-8 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <section className="min-w-0 space-y-4"><div><h2 className="text-xl font-semibold">{result ? "Edit your recording" : "Record a browser tab"}</h2><p className="mt-1 text-sm text-muted-foreground">{result ? "Review your recording, then download or style it." : "Choose a tab, record it, then download or style your video."}</p></div>
+      <section className="min-w-0 space-y-4"><div><h2 className="text-xl font-semibold">{result ? "Edit your recording" : "Record your screen"}</h2><p className="mt-1 text-sm text-muted-foreground">{result ? "Review your recording, then download or style it." : "Choose a browser tab, window, or entire screen to record."}</p></div>
         {(error || notice) && <p role={error ? "alert" : "status"} className="rounded-[var(--radius-control)] border p-3 text-sm">{error || notice}</p>}
         <div className="flex min-h-72 items-center justify-center overflow-hidden rounded-[var(--radius-card)] border bg-muted p-4">
-          {stream || resultUrl ? <div className="relative w-full max-w-3xl overflow-hidden bg-black" style={{ aspectRatio: validSize ? `${crop.width} / ${crop.height}` : "16 / 9", maxWidth: validSize ? `min(100%, ${560 * crop.width / crop.height}px)` : "100%" }}>{stream ? <video ref={previewRef} autoPlay muted playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onDurationChange={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); }} className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%`, visibility: inGap ? "hidden" : "visible" }} />}</div> : <p className="text-sm text-muted-foreground">Your tab preview will appear here.</p>}
+          {stream || resultUrl ? <div className="relative w-full max-w-3xl overflow-hidden bg-black" style={{ aspectRatio: validSize ? `${crop.width} / ${crop.height}` : "16 / 9", maxWidth: validSize ? `min(100%, ${560 * crop.width / crop.height}px)` : "100%" }}>{stream ? <video ref={previewRef} autoPlay muted playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onDurationChange={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); }} className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%`, visibility: inGap ? "hidden" : "visible" }} />}</div> : <p className="text-sm text-muted-foreground">Your recording preview will appear here.</p>}
         </div>
         {resultUrl && clips.length === 0 && <p className="text-xs text-muted-foreground">This recording cannot be trimmed until its duration is available. You can still download the original.</p>}
-        <p className="text-xs text-muted-foreground">Preview shows the selected output crop.</p><div className="flex flex-wrap gap-2">{!stream && !recording && <Button onClick={() => void chooseTab()} disabled={busy}>Choose tab</Button>}{stream && !recording && <Button onClick={start} disabled={!validSize}><Circle /> Start recording</Button>}{recording && <Button onClick={() => recorderRef.current?.stop()}><Square /> Stop recording</Button>}{result && <><Button onClick={() => void download()} disabled={busy || !validSize}>Download recording</Button><Button variant="outline" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Framecraft</Button><Button variant="ghost" onClick={() => downloadBlob(result, `tab-original.${result.type.includes("mp4") ? "mp4" : "webm"}`)} disabled={busy}>Download original tab</Button></>}{busy && <Button variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}</div>
+        <p className="text-xs text-muted-foreground">Preview shows the selected output crop.</p><div className="flex flex-wrap gap-2">{!stream && !recording && <Button onClick={() => void chooseSource()} disabled={busy}>Choose what to record</Button>}{stream && !recording && <Button onClick={start} disabled={!validSize}><Circle /> Start recording</Button>}{recording && <Button onClick={() => recorderRef.current?.stop()}><Square /> Stop recording</Button>}{result && <><Button onClick={() => void download()} disabled={busy || !validSize}>Download recording</Button><Button variant="outline" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Framecraft</Button><Button variant="ghost" onClick={() => downloadBlob(result, `screen-original.${result.type.includes("mp4") ? "mp4" : "webm"}`)} disabled={busy}>Download original</Button></>}{busy && <Button variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}</div>
         {recording && <p role="status" className="text-sm text-muted-foreground">Recording. You can stop sharing from your browser. Maximum length: five minutes. Framecraft accepts recordings up to 80 MB.</p>}
         {busy && <p role="status" className="text-sm text-muted-foreground">Preparing video: {progress}%.</p>}
       </section>
@@ -174,10 +170,10 @@ export function TabRecorder() {
         <div className="space-y-2"><Label htmlFor="preset">Output size</Label><select id="preset" value={preset} disabled={recording || busy} onChange={(event) => { const value = event.target.value; setPreset(value); if (presets[value]) setCrop((current) => ({ ...current, width: presets[value][0], height: presets[value][1] })); }} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm">{Object.keys(presets).map((value) => <option key={value}>{value}</option>)}<option>Custom</option></select></div>
         <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label htmlFor="width">Width (px)</Label><Input id="width" type="number" min={200} max={3840} step={2} value={crop.width} disabled={recording || busy} onChange={(event) => { setPreset("Custom"); setCrop({ ...crop, width: Number(event.target.value) }); }} /></div><div className="space-y-2"><Label htmlFor="height">Height (px)</Label><Input id="height" type="number" min={200} max={3840} step={2} value={crop.height} disabled={recording || busy} onChange={(event) => { setPreset("Custom"); setCrop({ ...crop, height: Number(event.target.value) }); }} /></div></div>
         {!validSize && <p className="text-xs text-destructive">Use even dimensions from 200 to 3840 pixels, up to 8.3 megapixels.</p>}
-        <p className="text-xs leading-5 text-muted-foreground">The selected size and crop are applied after recording; the browser tab itself is not resized.</p>
+        <p className="text-xs leading-5 text-muted-foreground">The selected size and crop are applied after recording; the shared source itself is not resized.</p>
         <div className="space-y-2"><Label htmlFor="quality">Quality</Label><select id="quality" value={quality} disabled={recording || busy} onChange={(event) => setQuality(event.target.value)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audio} disabled={Boolean(stream) || recording || busy} onChange={(event) => setAudio(event.target.checked)} /> Include tab audio</label>
-        <div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Crop position</h3><p className="text-xs text-muted-foreground">Choose which part of the tab to keep when its shape differs from the output.</p><label className="block text-xs">Horizontal<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.x} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, x: Number(event.target.value) })} /></label><label className="block text-xs">Vertical<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.y} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, y: Number(event.target.value) })} /></label></div>
+        <div className="space-y-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audio} disabled={Boolean(stream) || recording || busy} onChange={(event) => setAudio(event.target.checked)} /> Include shared audio</label><p className="text-xs text-muted-foreground">Availability depends on the source, browser, and operating system.</p></div>
+        <div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Crop position</h3><p className="text-xs text-muted-foreground">Choose which part of the recording to keep when its shape differs from the output.</p><label className="block text-xs">Horizontal<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.x} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, x: Number(event.target.value) })} /></label><label className="block text-xs">Vertical<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.y} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, y: Number(event.target.value) })} /></label></div>
       </aside>
       {result && resultUrl && clips.length > 0 && <div className="min-w-0 lg:col-span-2"><RecordingTimeline key={resultUrl} videoRef={resultVideoRef} recording={result} hasAudio={hasAudio} clips={clips} onChange={setClips} onGapChange={setInGap} disabled={busy} /></div>}
     </main>
