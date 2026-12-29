@@ -78,6 +78,7 @@ export type MockupProjectFile = {
   createdAt: string;
   composition: MockupComposition;
   asset: (Omit<MockupAsset, "blob"> & { dataUrl: string }) | null;
+  embeddedTemplate?: MockupTemplate;
 };
 
 export const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
@@ -169,7 +170,8 @@ export function validateProjectFile(value: unknown): value is MockupProjectFile 
   const project = value as Partial<MockupProjectFile>;
   if (project.kind !== "device-mockup-project" || project.version !== 1 ||
     typeof project.createdAt !== "string" || !Number.isFinite(Date.parse(project.createdAt)) ||
-    !validateComposition(project.composition)) return false;
+    !validateComposition(project.composition) ||
+    (project.embeddedTemplate !== undefined && (!project.embeddedTemplate || typeof project.embeddedTemplate !== "object"))) return false;
 
   if (project.asset === null) return project.composition.assetId === null;
   const asset = project.asset;

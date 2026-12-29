@@ -46,7 +46,8 @@ import { CropPreview } from "./crop-preview";
 import { createSampleScreenshot } from "./sample-screenshot";
 import { BackgroundControls } from "./background-controls";
 import { OutputControls } from "./output-controls";
-import { hasTransparentBackground, outputLayout, outputSize, OUTPUT_PRESETS, renderOutput } from "./output";
+import { hasTransparentBackground, outputLayout, outputSize, renderOutput } from "./output";
+import { sameEmbeddedTemplate, validateEmbeddedTemplate } from "./project-template";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
 import { loadMockupImage, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 
@@ -407,8 +408,8 @@ export function DeviceMockupsEditor() {
         const size = outputSize(selectedTemplate, composition);
         const previewScale = Math.min(1, 1100 / Math.max(size.width, size.height));
         renderOutput(canvas, selectedTemplate, sceneImage, screenshotImage, composition, sceneLayers, !previewMode, previewScale);
-      } catch {
-        setError("The mockup preview could not be rendered. Try another scene or screenshot.");
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "The mockup preview could not be rendered. Try another scene or screenshot.");
       }
     });
     return () => window.cancelAnimationFrame(frame);
@@ -558,11 +559,15 @@ export function DeviceMockupsEditor() {
     setError(null);
     try {
       const currentAsset = assetRef.current;
+      const embeddedTemplate = selectedTemplate?.id.startsWith("custom-") ? selectedTemplate : undefined;
+      if (embeddedTemplate && !validateEmbeddedTemplate(embeddedTemplate)) throw new Error("This custom mockup cannot be included in the project. Recreate it or use a bundled mockup.");
+      if ((embeddedTemplate?.sceneSrc.length ?? 0) * 2 + (currentAsset ? Math.ceil(currentAsset.blob.size / 3) * 4 : 0) > MAX_PROJECT_BYTES - 10000) throw new Error("This project is too large to save. Use a smaller screenshot or custom scene.");
       const project = {
         kind: "device-mockup-project" as const,
         version: 1 as const,
         createdAt: new Date().toISOString(),
         composition: compositionRef.current,
+        ...(embeddedTemplate ? { embeddedTemplate } : {}),
         asset: currentAsset ? {
           id: currentAsset.id,
           name: currentAsset.name,
@@ -600,8 +605,11 @@ export function DeviceMockupsEditor() {
     try {
       const raw: unknown = JSON.parse(await file.text());
       if (!validateProjectFile(raw)) throw new Error("This is not a valid Device Mockups project file.");
+      const embedded = raw.embeddedTemplate;
+      if (embedded && (!validateEmbeddedTemplate(embedded) || embedded.id !== raw.composition.templateId || embedded.version !== raw.composition.templateVersion)) throw new Error("The custom mockup embedded in this project is invalid.");
       const template = raw.composition.templateId ? await getMockupTemplate(raw.composition.templateId, raw.composition.templateVersion ?? undefined) : null;
-      if (!template || template.version !== raw.composition.templateVersion) {
+      if (template && embedded && !sameEmbeddedTemplate(template, embedded)) throw new Error("A different custom mockup with this ID already exists. Remove the conflicting mockup or open the project on another device.");
+      if (!template && !embedded) {
         throw new Error("This project uses a mockup version that is unavailable. Restore that version of the catalog and its assets, then reopen the project.");
       }
       let restoredAsset: MockupAsset | null = null;
@@ -624,6 +632,15 @@ export function DeviceMockupsEditor() {
           updatedAt: raw.asset.updatedAt,
           blob,
         };
+      }
+      if (embedded && !template) {
+        const blob = await dataUrlToBlob(embedded.sceneSrc);
+        if (blob.size > MAX_UPLOAD_BYTES) throw new Error("The embedded custom scene is too large. Use a scene under 40 MB.");
+        const scene = await loadMockupImage(embedded.sceneSrc);
+        if (scene.width !== embedded.sceneWidth || scene.height !== embedded.sceneHeight || scene.width > MAX_SOURCE_DIMENSION || scene.height > MAX_SOURCE_DIMENSION || scene.width * scene.height > MAX_SOURCE_PIXELS) throw new Error("The embedded custom scene dimensions are invalid or too large.");
+        const { saveCustomTemplate } = await import("./custom-templates");
+        await saveCustomTemplate(embedded).catch(() => { throw new Error("The custom mockup could not be saved in this browser. Free local storage and try again."); });
+        setTemplates((items) => [...items, embedded]);
       }
       resetHistory();
       setSavedState(raw.composition, restoredAsset, false);
