@@ -95,6 +95,7 @@ export function AppStoreScreenshotsEditor() {
   const [unsafeElements, setUnsafeElements] = useState<GalleryElement[]>([]);
   const [tab, setTab] = useState<EditorTab>("design");
   const [ready, setReady] = useState(false);
+  const [recoveryPending, setRecoveryPending] = useState(false);
   const [saved, setSaved] = useState<"saving" | "saved" | "session">("saving");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export function AppStoreScreenshotsEditor() {
   const draggedId = useRef<string | null>(null);
   const transformStartProject = useRef<GalleryProject | null>(null);
   const assetUrls = useRef(new Set<string>());
+  const unsavedAssets = useRef(new Set<string>());
 
   const projectAssetIds = (candidate: GalleryProject) => [...candidate.screens.map((screen) => screen.assetId), ...(candidate.style.backgroundAssetId ? [candidate.style.backgroundAssetId] : [])];
   const pruneUndoAssets = () => {
@@ -170,8 +172,15 @@ export function AppStoreScreenshotsEditor() {
           const restored = { ...draft.project, screens: validScreens, style: missingBackground ? { ...draft.project.style, background: "gradient" as const, backgroundAssetId: null } : draft.project.style };
           projectRef.current = restored; setProject(restored); setAssets(recovered);
           setSelectedId(restored.screens[0]?.id ?? null);
-          if (validScreens.length !== draft.project.screens.length || missingBackground) setNotice("Some source images are missing from browser storage. Add them again or open a portable project.");
+          if (validScreens.length !== draft.project.screens.length || missingBackground) {
+            setRecoveryPending(true);
+            setNotice("Some images are missing from the local draft. Open a project backup, or continue with the recovered screens. The original draft will remain untouched until you choose.");
+          }
           else if (validScreens.length) setNotice("Recovered your last local screenshot set.");
+        } else if (draft) {
+          setRecoveryPending(true);
+          setNotice("The local draft could not be read. Open a project backup or start a new set. The original draft will remain untouched until you choose.");
+          projectRef.current = fresh; setProject(fresh);
         } else {
           projectRef.current = fresh; setProject(fresh);
         }
@@ -184,7 +193,7 @@ export function AppStoreScreenshotsEditor() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || recoveryPending) return;
     setSaved("saving");
     const timer = window.setTimeout(() => {
       void screenshotStorage.saveDraft(project).then(async () => {
@@ -193,13 +202,13 @@ export function AppStoreScreenshotsEditor() {
           const stored = await screenshotStorage.listAssets();
           await Promise.all(stored.filter((asset) => !referenced.has(asset.id)).map((asset) => screenshotStorage.deleteAsset(asset.id)));
         } catch { /* Local recovery is best effort; a stale asset is harmless. */ }
-        setSaved("saved");
+        setSaved(projectAssetIds(project).some((id) => unsavedAssets.current.has(id)) ? "session" : "saved");
       }).catch(() => {
         setSaved("session"); setNotice("Could not save a local recovery draft. Your current edits remain available; download a project to keep them.");
       });
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [project, ready]);
+  }, [project, ready, recoveryPending]);
 
   const selectedIndex = Math.max(0, project.screens.findIndex((screen) => screen.id === selectedId));
   const selected = project.screens[selectedIndex];
@@ -232,14 +241,17 @@ export function AppStoreScreenshotsEditor() {
   const addFiles = useCallback(async (list: FileList | File[]) => {
     const current = projectRef.current;
     const incoming = Array.from(list);
-    if (!incoming.length) return;
+    if (!incoming.length || !ready || busy || recoveryPending) return;
+    setBusy("Adding screenshots…"); setError(null); setNotice(null);
     const slots = MAX_SCREEN_COUNT - current.screens.length;
-    if (slots <= 0) { setNotice("A screenshot set can contain up to 10 screens."); return; }
+    if (slots <= 0) { setNotice("A screenshot set can contain up to 10 screens. Remove a screen before adding another."); setBusy(""); return; }
     const chosen = incoming.slice(0, slots);
     let nextScreens = [...current.screens];
     let currentAssets = { ...assetsRef.current };
     const backgroundBytes = current.style.backgroundAssetId ? currentAssets[current.style.backgroundAssetId]?.bytes ?? 0 : 0;
     let added = 0;
+    let storageFailed = false;
+    const failures: string[] = [];
     for (const file of chosen) {
       try {
         if (nextScreens.reduce((sum, screen) => sum + screen.bytes, backgroundBytes) + file.size > MAX_TOTAL_SOURCE_BYTES) throw new Error("A screenshot set can contain up to 80 MB of source images. Use smaller images or remove a screen.");
@@ -247,19 +259,23 @@ export function AppStoreScreenshotsEditor() {
         const id = createId("image");
         const asset: ScreenshotAsset = { id, blob: file, name: file.name, mimeType: file.type, width, height, bytes: file.size };
         const url = URL.createObjectURL(file); assetUrls.current.add(url);
-        try { await screenshotStorage.saveAsset(asset); } catch { setNotice("Image is available in this session, but browser storage could not save it. Download a project file to keep it."); }
+        try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { storageFailed = true; unsavedAssets.current.add(id); }
         currentAssets[id] = { ...asset, url };
         nextScreens = [...nextScreens, { id: createId(), assetId: id, name: file.name, mimeType: file.type, width, height, bytes: file.size, fit: "cover", zoom: 1, focalX: 0, focalY: 0, overrides: {} }];
         added += 1;
-      } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add this image."); }
+      } catch (cause) { failures.push(cause instanceof Error ? cause.message : `${file.name}: could not add this image.`); }
     }
     if (added) {
       assetsRef.current = currentAssets; setAssets(currentAssets);
-      const next = { ...current, screens: nextScreens, updatedAt: Date.now() };
-      commit(next); setSelectedId(nextScreens[nextScreens.length - 1]?.id ?? null); setSelectedElement(null); setTab("design"); setNotice(`Added ${added} ${added === 1 ? "screen" : "screens"}.`);
+      const addedScreens = nextScreens.slice(current.screens.length);
+      commit((latest) => ({ ...latest, screens: [...latest.screens, ...addedScreens] })); setSelectedId(addedScreens[addedScreens.length - 1]?.id ?? null); setSelectedElement(null); setTab("design");
     }
-    if (incoming.length > chosen.length) setNotice("Only 10 screens fit in one App Store screenshot set.");
-  }, [commit]);
+    if (incoming.length > chosen.length) failures.push(`${incoming.length - chosen.length} file(s) were not added because a set can contain only 10 screens.`);
+    if (storageFailed) failures.push("Some images could not be saved in browser storage. Download a project backup to keep them.");
+    if (failures.length) setError(`${added ? `Added ${added} screen${added === 1 ? "" : "s"}. ` : ""}${failures.join(" ")}`);
+    else if (added) setNotice(`Added ${added} ${added === 1 ? "screen" : "screens"}. Select a screen to edit it, then download your set.`);
+    setBusy("");
+  }, [busy, commit, ready, recoveryPending]);
 
   const removeSelected = () => {
     if (!selected) return;
@@ -279,7 +295,7 @@ export function AppStoreScreenshotsEditor() {
       const id = createId("image");
       const asset: ScreenshotAsset = { id, blob: file, name: file.name, mimeType: file.type, width, height, bytes: file.size };
       const url = URL.createObjectURL(file); assetUrls.current.add(url);
-      try { await screenshotStorage.saveAsset(asset); } catch { setNotice("Replacement is available in this session, but browser storage could not save it. Download a project file to keep it."); }
+      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { unsavedAssets.current.add(id); setNotice("Replacement is available in this session, but browser storage could not save it. Download a project file to keep it."); }
       const updatedAssets = { ...assetsRef.current, [id]: { ...asset, url } };
       assetsRef.current = updatedAssets; setAssets(updatedAssets);
       commit((current) => ({ ...current, screens: current.screens.map((screen) => screen.id === currentScreen.id ? { ...screen, assetId: id, name: file.name, mimeType: file.type, width, height, bytes: file.size, fit: "cover", zoom: 1, focalX: 0, focalY: 0 } : screen) }));
@@ -297,7 +313,7 @@ export function AppStoreScreenshotsEditor() {
       const id = createId("background");
       const asset: ScreenshotAsset = { id, blob: file, name: file.name, mimeType: file.type, width, height, bytes: file.size };
       const url = URL.createObjectURL(file); assetUrls.current.add(url);
-      try { await screenshotStorage.saveAsset(asset); } catch { setNotice("Background is available in this session, but browser storage could not save it. Download a project file to keep it."); }
+      try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(id); } catch { unsavedAssets.current.add(id); setNotice("Background is available in this session, but browser storage could not save it. Download a project file to keep it."); }
       const updatedAssets = { ...assetsRef.current, [id]: { ...asset, url } };
       assetsRef.current = updatedAssets; setAssets(updatedAssets);
       commit((current) => ({ ...current, style: { ...current.style, background: "image", backgroundAssetId: id } }));
@@ -519,18 +535,20 @@ export function AppStoreScreenshotsEditor() {
         const url = URL.createObjectURL(blob); assetUrls.current.add(url);
         const asset: ScreenshotAsset = { id: packed.id, name: packed.name, mimeType: packed.mimeType, width: measured.width, height: measured.height, bytes: blob.size, blob };
         nextAssets[asset.id] = { ...asset, url };
-        try { await screenshotStorage.saveAsset(asset); } catch { setNotice("Project opened for this session, but browser storage is unavailable. Save the project file to keep it."); }
+        try { await screenshotStorage.saveAsset(asset); unsavedAssets.current.delete(asset.id); } catch { unsavedAssets.current.add(asset.id); }
       }
       if (!validateProject(raw.project)) throw new Error("The project composition is invalid.");
-      assetsRef.current = nextAssets; setAssets(nextAssets); commit(raw.project); setSelectedId(raw.project.screens[0]?.id ?? null); setSelectedElement(null); setTab("design");
+      assetsRef.current = nextAssets; setAssets(nextAssets); commit(raw.project); setRecoveryPending(false); setSelectedId(raw.project.screens[0]?.id ?? null); setSelectedElement(null); setTab("design");
       undoStack.current = []; redoStack.current = [];
       pruneUndoAssets();
-      setNotice(`Opened ${raw.project.name}.`);
+      setNotice(raw.assets.some((asset) => unsavedAssets.current.has(asset.id)) ? `Opened ${raw.project.name} for this session. Browser storage could not save every image; keep your project backup.` : `Opened ${raw.project.name}.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open this project."); }
     finally { setBusy(""); if (projectInputRef.current) projectInputRef.current.value = ""; }
   };
 
   const reset = () => {
+    if (recoveryPending && !window.confirm("Start a new set and replace the incomplete local draft? Open a project backup first if you have one.")) return;
+    setRecoveryPending(false);
     const fresh = createDefaultProject(); commit(fresh); setSelectedId(null); setSelectedElement(null); setTab("design"); setNotice("Started a new screenshot set. Use Undo to restore the previous set.");
   };
 
@@ -594,6 +612,7 @@ export function AppStoreScreenshotsEditor() {
           </CardContent>
         </Card>
 
+        {recoveryPending && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[var(--radius-control)] border border-amber-500/30 bg-amber-500/10 p-4 text-sm" role="alert"><p className="flex-1 min-w-[200px]">{notice}</p><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()}>Open backup</Button><Button size="sm" onClick={() => { setRecoveryPending(false); setNotice("Continuing with the recovered screens. Add any missing images again."); }}>Continue with recovered screens</Button></div>}
         <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
           <span className="text-xs text-muted-foreground" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "saved" ? "Saved locally" : "Session only"}</span>
           <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!!busy}><FolderOpen data-icon="inline-start" /> Open</Button><Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save project</Button></div>
