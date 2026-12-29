@@ -21,6 +21,7 @@ import { hitTestCell, renderComposition, type LoadedImage } from "./render";
 import { CELL_DRAG, PHOTO_DRAG, CellList, PhotoTray } from "./photo-library";
 import { layoutCells } from "./layouts";
 import { TemplateGallery } from "./template-gallery";
+import { moveCell, resizeCell, resizeHandle, rotatePoint, type SnapGuides } from "./canvas-interactions";
 
 type EditPanel = "layout" | "cell" | "background" | "photos" | "cells";
 type HistoryEntry = { composition: CollageComposition; selectedId: string | null };
@@ -120,6 +121,10 @@ export function CollageEditor() {
   const [panel, setPanel] = useState<EditPanel>("layout");
   const [layoutMode, setLayoutMode] = useState<"keep" | "reflow">("keep");
   const [cropMode, setCropMode] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [lockAspect, setLockAspect] = useState(false);
+  const [guides, setGuides] = useState<SnapGuides>({});
+  const [swapFrom, setSwapFrom] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
@@ -131,6 +136,7 @@ export function CollageEditor() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [availableCanvasHeight, setAvailableCanvasHeight] = useState(520);
+  const [canvasDisplayWidth, setCanvasDisplayWidth] = useState(0);
   const selectedCell = composition.cells.find((cell) => cell.id === selectedId) ?? null;
 
   const updateHistoryButtons = useCallback(() => {
@@ -195,6 +201,16 @@ export function CollageEditor() {
   }, []);
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const updateWidth = () => setCanvasDisplayWidth(canvas.getBoundingClientRect().width);
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     let active = true;
     collageStorage.getDraft().then((draft) => {
       if (active && draft && validateComposition(draft.composition)) setRecovery(draft.composition);
@@ -249,10 +265,11 @@ export function CollageEditor() {
     if (!canvas) return;
     let errorTimer: number | undefined;
     const selectionColor = getComputedStyle(document.documentElement).getPropertyValue("--canvas-selection").trim() || "#7047eb";
-    try { renderComposition(canvas, composition, images, selectedId, !preview, undefined, selectionColor); }
+    const scale = composition.canvas.width / (canvas.getBoundingClientRect().width || composition.canvas.width);
+    try { renderComposition(canvas, composition, images, selectedId, !preview, undefined, selectionColor, { guides, cropMode, scale }); }
     catch { errorTimer = window.setTimeout(() => setError("The preview could not be rendered. Try reducing the canvas size or reloading an image."), 0); }
     return () => { if (errorTimer !== undefined) window.clearTimeout(errorTimer); };
-  }, [composition, images, selectedId, preview]);
+  }, [composition, images, selectedId, preview, cropMode, guides, availableCanvasHeight, canvasDisplayWidth]);
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -267,6 +284,7 @@ export function CollageEditor() {
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (isTextInput(event.target)) return;
+      if (event.key === "Escape" && (cropMode || swapFrom)) { setCropMode(false); setSwapFrom(null); setGuides({}); setNotice("Back to arrange mode."); return; }
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
       if (mod && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); return; }
@@ -283,13 +301,22 @@ export function CollageEditor() {
     }
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [oneEdit, preview, redo, selectedCell?.assetId, selectedId, undo]);
+  }, [oneEdit, preview, redo, selectedCell?.assetId, selectedId, undo, cropMode, swapFrom]);
 
   const patchCell = (patch: Partial<CollageCell>) => {
     if (!selectedId) return;
     const transform = (current: CollageComposition) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, ...patch } : cell) });
     if (transactionRef.current) edit(transform);
     else oneEdit(transform);
+  };
+
+  const resizeDimension = (dimension: "width" | "height", value: number) => {
+    if (!selectedCell) return;
+    if (!lockAspect) { patchCell({ [dimension]: value }); return; }
+    const minScale = Math.max(32 / selectedCell.width, 32 / selectedCell.height);
+    const maxScale = Math.min(MAX_CANVAS_DIMENSION * 2 / selectedCell.width, MAX_CANVAS_DIMENSION * 2 / selectedCell.height);
+    const scale = Math.max(minScale, Math.min(maxScale, value / selectedCell[dimension]));
+    patchCell({ width: selectedCell.width * scale, height: selectedCell.height * scale });
   };
 
   const changeLayout = (next: CollageComposition, mode = layoutMode) => {
@@ -562,12 +589,20 @@ export function CollageEditor() {
     if (preview) return;
     const point = canvasPoint(event);
     const current = compositionRef.current;
-    const target = [...current.cells].reverse().find((cell) => hitTestCell(cell, point.x, point.y).inside);
+    const selected = current.cells.find((cell) => cell.id === selectedIdRef.current);
+    const scale = current.canvas.width / (event.currentTarget.getBoundingClientRect().width || current.canvas.width);
+    const handle = selected && !cropMode && !swapFrom ? resizeHandle(selected) : null;
+    const resizing = Boolean(handle && Math.hypot(point.x - handle.x, point.y - handle.y) <= 14 * scale);
+    const target = resizing ? selected : [...current.cells].reverse().find((cell) => hitTestCell(cell, point.x, point.y).inside);
+    if (swapFrom) {
+      if (target && target.id !== swapFrom) { swapCells(swapFrom, target.id); setSelectedId(target.id); setSwapFrom(null); }
+      else if (target?.id === swapFrom) { setSwapFrom(null); setNotice("Swap cancelled."); }
+      return;
+    }
     if (!target) { setSelectedId(null); return; }
     setSelectedId(target.id);
     setPanel("cell");
-    const hit = hitTestCell(target, point.x, point.y);
-    dragRef.current = { pointerId: event.pointerId, cellId: target.id, startX: point.x, startY: point.y, initial: target, mode: cropMode && target.assetId ? "crop" : hit.resize ? "resize" : "move", started: false };
+    dragRef.current = { pointerId: event.pointerId, cellId: target.id, startX: point.x, startY: point.y, initial: target, mode: cropMode && target.assetId ? "crop" : resizing ? "resize" : "move", started: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
@@ -582,18 +617,41 @@ export function CollageEditor() {
       beginEdit();
       drag.started = true;
     }
-    edit((current) => ({ ...current, cells: current.cells.map((cell) => {
-      if (cell.id !== drag.cellId) return cell;
-      if (drag.mode === "crop") return { ...cell, cropX: Math.max(-300, Math.min(300, drag.initial.cropX + dx / Math.max(1, cell.width) * 100)), cropY: Math.max(-300, Math.min(300, drag.initial.cropY + dy / Math.max(1, cell.height) * 100)) };
-      if (drag.mode === "resize") return { ...cell, width: Math.max(32, Math.min(MAX_CANVAS_DIMENSION * 2, drag.initial.width + dx)), height: Math.max(32, Math.min(MAX_CANVAS_DIMENSION * 2, drag.initial.height + dy)) };
-      return { ...cell, x: Math.max(-MAX_CANVAS_DIMENSION, Math.min(MAX_CANVAS_DIMENSION * 2, drag.initial.x + dx)), y: Math.max(-MAX_CANVAS_DIMENSION, Math.min(MAX_CANVAS_DIMENSION * 2, drag.initial.y + dy)) };
-    }) }));
+    const current = compositionRef.current;
+    const scale = current.canvas.width / (event.currentTarget.getBoundingClientRect().width || current.canvas.width);
+    if (drag.mode === "crop") {
+      const delta = rotatePoint({ x: dx, y: dy }, -drag.initial.rotation);
+      setGuides({});
+      edit((value) => ({ ...value, cells: value.cells.map((cell) => cell.id !== drag.cellId ? cell : { ...cell, cropX: Math.max(-300, Math.min(300, drag.initial.cropX + delta.x / Math.max(1, drag.initial.width) * 100)), cropY: Math.max(-300, Math.min(300, drag.initial.cropY + delta.y / Math.max(1, drag.initial.height) * 100)) }) }));
+      return;
+    }
+    const result = drag.mode === "resize"
+      ? resizeCell(drag.initial, dx, dy, current, 7 * scale, snapEnabled && !event.altKey, lockAspect || event.shiftKey)
+      : moveCell(drag.initial, dx, dy, current, 7 * scale, snapEnabled && !event.altKey);
+    setGuides(result.guides);
+    const { x, y, width, height } = result.cell;
+    edit((value) => ({ ...value, cells: value.cells.map((cell) => cell.id !== drag.cellId ? cell : { ...cell, x, y, width, height }) }));
   };
 
   const pointerEnd = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (dragRef.current?.pointerId !== event.pointerId) return;
     if (dragRef.current.started) endEdit();
     dragRef.current = null;
+    setGuides({});
+  };
+
+  const doubleClickCanvas = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    if (preview || swapFrom) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const current = compositionRef.current;
+    const x = (event.clientX - rect.left) / rect.width * current.canvas.width;
+    const y = (event.clientY - rect.top) / rect.height * current.canvas.height;
+    const cell = [...current.cells].reverse().find((item) => hitTestCell(item, x, y).inside);
+    if (!cell?.assetId) return;
+    setSelectedId(cell.id);
+    setPanel("cell");
+    setCropMode(true);
+    setNotice("Crop mode. Drag the photo within its cell or use the crop controls.");
   };
 
   const placePhoto = (photoId: string, cellId: string) => {
@@ -751,12 +809,13 @@ export function CollageEditor() {
         {selectedCell.shape === "rounded" && <RangeField label="Corner radius" value={selectedCell.cornerRadius} min={0} max={Math.min(200, selectedCell.width / 2, selectedCell.height / 2)} format={(value) => `${Math.round(value)} px`} onChange={(cornerRadius) => patchCell({ cornerRadius })} onStart={beginEdit} onEnd={endEdit} />}
         {selectedCell.assetId && <><div className="flex items-center justify-between rounded-[var(--radius-control)] bg-muted/60 px-3 py-2.5"><div><span className="text-xs font-medium">Crop image</span><p className="mt-0.5 text-[11px] text-muted-foreground">Drag the image inside its cell</p></div><Button size="sm" variant={cropMode ? "secondary" : "outline"} onClick={() => setCropMode(!cropMode)}><Crop /> {cropMode ? "Done" : "Crop"}</Button></div>
           <RangeField label="Image zoom" value={selectedCell.cropZoom * 100} min={50} max={400} format={(value) => `${Math.round(value)}%`} onChange={(value) => patchCell({ cropZoom: value / 100 })} onStart={beginEdit} onEnd={endEdit} />
+          <Button size="sm" variant="outline" className="w-full" onClick={() => oneEdit((current) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, cropZoom: 1, cropX: 0, cropY: 0 } : cell) }))}>Reset crop</Button>
           <div className="grid grid-cols-2 gap-3"><NumberField label="Crop X" value={selectedCell.cropX} min={-300} max={300} suffix="%" onChange={(cropX) => patchCell({ cropX })} /><NumberField label="Crop Y" value={selectedCell.cropY} min={-300} max={300} suffix="%" onChange={(cropY) => patchCell({ cropY })} /></div>
         </>}
-        <div className="space-y-2"><span className="text-xs font-medium">Position and size</span><div className="grid grid-cols-2 gap-3"><NumberField label="X position" value={selectedCell.x} min={-MAX_CANVAS_DIMENSION} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(x) => patchCell({ x })} /><NumberField label="Y position" value={selectedCell.y} min={-MAX_CANVAS_DIMENSION} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(y) => patchCell({ y })} /><NumberField label="Width" value={selectedCell.width} min={32} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(width) => patchCell({ width })} /><NumberField label="Height" value={selectedCell.height} min={32} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(height) => patchCell({ height })} /></div></div>
+        <div className="space-y-2"><span className="text-xs font-medium">Position and size</span><div className="grid grid-cols-2 gap-3"><NumberField label="X position" value={selectedCell.x} min={-MAX_CANVAS_DIMENSION} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(x) => patchCell({ x })} /><NumberField label="Y position" value={selectedCell.y} min={-MAX_CANVAS_DIMENSION} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(y) => patchCell({ y })} /><NumberField label="Width" value={selectedCell.width} min={32} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(width) => resizeDimension("width", width)} /><NumberField label="Height" value={selectedCell.height} min={32} max={MAX_CANVAS_DIMENSION * 2} suffix="px" onChange={(height) => resizeDimension("height", height)} /></div></div>
         <div className="grid grid-cols-2 gap-3"><NumberField label="Rotation" value={selectedCell.rotation} min={-180} max={180} suffix="°" onChange={(rotation) => patchCell({ rotation })} /><RangeField label="Opacity" value={selectedCell.opacity} min={0} max={100} format={(value) => `${Math.round(value)}%`} onChange={(opacity) => patchCell({ opacity })} onStart={beginEdit} onEnd={endEdit} /></div>
         <div className="space-y-3 border-t border-border pt-4"><h3 className="text-xs font-medium">Cell border</h3><div className="grid grid-cols-2 gap-3"><NumberField label="Border width" value={selectedCell.borderWidth} min={0} max={40} suffix="px" onChange={(borderWidth) => patchCell({ borderWidth })} /><ColorField label="Border color" value={selectedCell.borderColor} onChange={(borderColor) => patchCell({ borderColor })} /></div></div>
-        <p className="text-[11px] leading-5 text-muted-foreground">Drag a cell to move it. Drag its lower corner to resize. Arrow keys nudge the selected cell; hold Shift for larger steps.</p>
+        <p className="text-[11px] leading-5 text-muted-foreground">Drag a cell to move it or its corner handle to resize. Arrow keys nudge it; hold Shift for larger steps. Hold Alt while dragging to temporarily disable snapping.</p>
       </>}
     </div>
   );
@@ -794,8 +853,12 @@ export function CollageEditor() {
       {notice && <div role="status" className="flex items-start justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2 text-xs text-muted-foreground"><span>{notice}</span><Button size="icon-sm" variant="ghost" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X /></Button></div>}
       <div className="grid flex-1 md:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-label="Collage workspace" className="flex min-h-[50vh] flex-col bg-workspace md:min-h-[calc(100vh-8rem)]">
-          <div className="flex min-h-11 items-center justify-between gap-2 border-b border-border/70 px-3 sm:px-5"><div className="flex items-center gap-1"><Button size="sm" variant={!cropMode ? "secondary" : "ghost"} onClick={() => setCropMode(false)} disabled={preview}><Move className="mr-1 size-3.5" /> Arrange</Button><Button size="sm" variant={cropMode ? "secondary" : "ghost"} onClick={() => setCropMode(true)} disabled={preview || !selectedCell?.assetId}><Crop className="mr-1 size-3.5" /> Crop</Button></div><div className="flex items-center gap-2"><span className="hidden text-[11px] text-muted-foreground sm:inline">{preview ? "Preview" : "Drag cells to arrange"}</span><Button size="sm" variant="outline" onClick={() => fileImagesRef.current?.click()} disabled={Boolean(busy)}><Plus className="mr-1 size-3.5" /> Add photos</Button></div></div>
-          <div className="flex flex-1 items-center justify-center overflow-auto p-4 sm:p-8"><div className="relative max-w-full overflow-hidden rounded-md shadow-[var(--shadow-card)] ring-1 ring-black/10 dark:ring-white/10" style={{ aspectRatio: `${composition.canvas.width} / ${composition.canvas.height}`, width: `min(100%, 980px, ${availableCanvasHeight * composition.canvas.width / composition.canvas.height}px)` }}><canvas ref={canvasRef} aria-label="Collage canvas. Click a cell to select it. Drag to move, or drag the lower corner to resize." tabIndex={0} onPointerDown={(event) => { event.currentTarget.focus(); pointerDown(event); }} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onDragOver={(event) => event.preventDefault()} onDrop={dropFiles} className={`absolute inset-0 h-full w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${preview ? "cursor-default" : cropMode ? "cursor-move" : "cursor-grab active:cursor-grabbing"}`} /></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-5">
+            <div className="flex flex-wrap items-center gap-1"><Button size="sm" variant={!cropMode && !swapFrom ? "secondary" : "ghost"} onClick={() => { setCropMode(false); setSwapFrom(null); }} disabled={preview}><Move className="mr-1 size-3.5" /> Arrange</Button><Button size="sm" variant={cropMode ? "secondary" : "ghost"} onClick={() => { setCropMode(!cropMode); setSwapFrom(null); }} disabled={preview || (!cropMode && !selectedCell?.assetId)}><Crop className="mr-1 size-3.5" /> {cropMode ? "Done cropping" : "Crop"}</Button><Button size="sm" variant={swapFrom ? "secondary" : "ghost"} onClick={() => { if (swapFrom) { setSwapFrom(null); setNotice("Swap cancelled."); } else if (selectedId) { setSwapFrom(selectedId); setCropMode(false); setNotice("Choose another cell on the canvas to swap photos. You can also use Cells to swap without dragging."); } }} disabled={preview || (!swapFrom && !selectedCell)}><span>{swapFrom ? "Cancel swap" : "Swap photos"}</span></Button></div>
+            <Button size="sm" variant="outline" onClick={() => fileImagesRef.current?.click()} disabled={Boolean(busy)}><Plus className="mr-1 size-3.5" /> Add photos</Button>
+            <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"><label className="flex items-center gap-1.5"><input type="checkbox" checked={snapEnabled} onChange={(event) => { setSnapEnabled(event.target.checked); setGuides({}); }} /> Snap to guides</label><label className="flex items-center gap-1.5"><input type="checkbox" checked={lockAspect} onChange={(event) => setLockAspect(event.target.checked)} /> Lock proportions</label><span>{swapFrom ? "Choose another cell to swap" : cropMode ? "Drag photo to crop; press Escape to finish" : "Drag to arrange; hold Shift to lock proportions while resizing"}</span></div>
+          </div>
+          <div className="flex flex-1 items-center justify-center overflow-auto p-4 sm:p-8"><div className="relative max-w-full overflow-hidden rounded-md shadow-[var(--shadow-card)] ring-1 ring-black/10 dark:ring-white/10" style={{ aspectRatio: `${composition.canvas.width} / ${composition.canvas.height}`, width: `min(100%, 980px, ${availableCanvasHeight * composition.canvas.width / composition.canvas.height}px)` }}><canvas ref={canvasRef} aria-label="Collage canvas. Click a cell to select it. Drag to move or drag the corner handle to resize. Double-click an image to crop. Use Cells for keyboard controls." tabIndex={0} onPointerDown={(event) => { event.currentTarget.focus(); pointerDown(event); }} onPointerMove={pointerMove} onDoubleClick={doubleClickCanvas} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onDragOver={(event) => event.preventDefault()} onDrop={dropFiles} className={`absolute inset-0 h-full w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${preview ? "cursor-default" : cropMode ? "cursor-move" : "cursor-grab active:cursor-grabbing"}`} /></div></div>
           <div className="flex min-h-10 items-center justify-between border-t border-border/70 px-3 text-[11px] text-muted-foreground sm:px-5"><span>{composition.cells.filter((cell) => cell.assetId).length} images · {composition.cells.length} cells</span><span className="hidden sm:inline">Ctrl/Cmd + Z to undo · Delete removes an image</span><Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] md:hidden" onClick={() => setPreview(!preview)}>{preview ? <EyeOff /> : <Eye />}{preview ? "Edit" : "Preview"}</Button></div>
         </section>
         <section aria-label="Collage controls" className="border-t border-border bg-card md:min-h-[calc(100vh-8rem)] md:border-l md:border-t-0">

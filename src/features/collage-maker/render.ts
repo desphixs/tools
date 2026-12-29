@@ -1,4 +1,5 @@
 import type { CollageCell, CollageComposition } from "./model";
+import type { SnapGuides } from "./canvas-interactions";
 
 export type LoadedImage = { image: CanvasImageSource; width: number; height: number };
 
@@ -63,7 +64,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, composition: CollageCompo
   }
 }
 
-function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, image: LoadedImage | undefined, selected: boolean, editable: boolean, selectionColor: string) {
+function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, image: LoadedImage | undefined, editable: boolean) {
   const cx = cell.x + cell.width / 2;
   const cy = cell.y + cell.height / 2;
   ctx.save();
@@ -99,11 +100,13 @@ function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, image: Loade
       ctx.fillStyle = "#ffffff";
       ctx.fill();
     }
+    ctx.save();
     cellPath(ctx, cell);
     ctx.clip();
     ctx.globalAlpha = cell.opacity / 100;
     const rect = imageRect(image, cell);
     ctx.drawImage(image.image, rect.x, rect.y, rect.width, rect.height);
+    ctx.restore();
   }
   if (cell.borderWidth > 0 && image) {
     cellPath(ctx, cell);
@@ -112,28 +115,10 @@ function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, image: Loade
     ctx.globalAlpha = cell.opacity / 100;
     ctx.stroke();
   }
-  if (selected && editable) {
-    cellPath(ctx, cell);
-    ctx.setLineDash([10, 7]);
-    ctx.lineWidth = Math.max(2, cell.width / 500);
-    ctx.strokeStyle = selectionColor;
-    ctx.globalAlpha = 1;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    if (cell.shape === "rectangle" || cell.shape === "rounded") {
-      ctx.fillStyle = "#ffffff";
-      ctx.strokeStyle = selectionColor;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(cell.width / 2, cell.height / 2, Math.max(8, Math.min(14, cell.width / 22)), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
   ctx.restore();
 }
 
-export function renderComposition(canvas: HTMLCanvasElement, composition: CollageComposition, images: Map<string, LoadedImage>, selectedId: string | null = null, editable = true, matte?: string, selectionColor = "#7047eb") {
+export function renderComposition(canvas: HTMLCanvasElement, composition: CollageComposition, images: Map<string, LoadedImage>, selectedId: string | null = null, editable = true, matte?: string, selectionColor = "#7047eb", overlay?: { guides: SnapGuides; cropMode: boolean; scale: number }) {
   const { width, height, radius } = composition.canvas;
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
@@ -153,12 +138,36 @@ export function renderComposition(canvas: HTMLCanvasElement, composition: Collag
     ctx.beginPath();
     ctx.rect(inset, inset, width - inset * 2, height - inset * 2);
     ctx.clip();
-    for (const cell of composition.cells) drawCell(ctx, cell, cell.assetId ? images.get(cell.assetId) : undefined, cell.id === selectedId, editable, selectionColor);
+    for (const cell of composition.cells) drawCell(ctx, cell, cell.assetId ? images.get(cell.assetId) : undefined, editable);
     ctx.restore();
   } else {
-    for (const cell of composition.cells) drawCell(ctx, cell, cell.assetId ? images.get(cell.assetId) : undefined, cell.id === selectedId, editable, selectionColor);
+    for (const cell of composition.cells) drawCell(ctx, cell, cell.assetId ? images.get(cell.assetId) : undefined, editable);
   }
   ctx.restore();
+  if (editable && overlay) {
+    const unit = overlay.scale;
+    ctx.save();
+    ctx.strokeStyle = selectionColor;
+    ctx.lineWidth = 1.5 * unit;
+    ctx.setLineDash([5 * unit, 4 * unit]);
+    if (overlay.guides.x !== undefined) { ctx.beginPath(); ctx.moveTo(overlay.guides.x, 0); ctx.lineTo(overlay.guides.x, height); ctx.stroke(); }
+    if (overlay.guides.y !== undefined) { ctx.beginPath(); ctx.moveTo(0, overlay.guides.y); ctx.lineTo(width, overlay.guides.y); ctx.stroke(); }
+    const selected = composition.cells.find((cell) => cell.id === selectedId);
+    if (selected) {
+      ctx.translate(selected.x + selected.width / 2, selected.y + selected.height / 2);
+      ctx.rotate(selected.rotation * Math.PI / 180);
+      ctx.strokeRect(-selected.width / 2, -selected.height / 2, selected.width, selected.height);
+      if (!overlay.cropMode) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(selected.width / 2, selected.height / 2, 7 * unit, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 }
 
 export function hitTestCell(cell: CollageCell, x: number, y: number) {
