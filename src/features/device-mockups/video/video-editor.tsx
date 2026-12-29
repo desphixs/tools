@@ -115,10 +115,12 @@ export function VideoMockupEditor() {
   useEffect(() => {
     if (!source || !playing) return;
     let lastUpdate = 0;
+    let lastDraw = 0;
     return scheduleFrames(source.video, () => {
       if (source.video.currentTime >= end) { source.video.pause(); setPlaying(false); setTime(end); void seekVideo(source.video, end).catch(() => undefined); return; }
-      drawRef.current();
-      if (performance.now() - lastUpdate > 150) { lastUpdate = performance.now(); setTime(source.video.currentTime); }
+      const now = performance.now();
+      if (now - lastDraw >= 1000 / 24) { lastDraw = now - ((now - lastDraw) % (1000 / 24)); drawRef.current(); }
+      if (now - lastUpdate > 150) { lastUpdate = now; setTime(source.video.currentTime); }
     });
   }, [source, playing, end]);
 

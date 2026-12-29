@@ -129,12 +129,14 @@ export async function exportMockupVideo(options: {
     let lastAdvance = started;
     let lastTime = video.currentTime;
     let lastUpdate = 0;
+    let lastDraw = 0;
     const tick = () => {
       if (currentRecorder.state !== "recording") return;
       try {
         if (video.currentTime >= options.end) { video.pause(); stop(); return; }
-        draw();
-        if (performance.now() - lastUpdate > 200) { lastUpdate = performance.now(); options.onProgress(Math.min(1, Math.max(0, (video.currentTime - options.start) / (options.end - options.start)))); }
+        const now = performance.now();
+        if (now - lastDraw >= 1000 / 24) { lastDraw = now - ((now - lastDraw) % (1000 / 24)); draw(); }
+        if (now - lastUpdate > 200) { lastUpdate = now; options.onProgress(Math.min(1, Math.max(0, (video.currentTime - options.start) / (options.end - options.start)))); }
       } catch { stop(new Error("A video frame could not be rendered. Try a smaller output.")); }
     };
     cancelFrames = scheduleFrames(video, tick);
