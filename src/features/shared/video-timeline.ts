@@ -1,72 +1,81 @@
-export type VideoClip = { id: string; start: number; end: number };
+/** Source range and its optional position on the edited timeline, in seconds. */
+export type VideoClip = { id: string; start: number; end: number; at?: number; timelineEnd?: number };
+
+export function positionedClips(clips: VideoClip[]) {
+  let offset = 0;
+  return clips.map((clip) => {
+    const at = clip.at ?? offset;
+    offset = at + clip.end - clip.start;
+    return { ...clip, at };
+  });
+}
 
 export function isVideoTimeline(value: unknown): value is VideoClip[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 500) return false;
   const ids = new Set<string>();
-  let previousEnd = 0;
+  let sourceEnd = 0, timelineEnd = 0;
   for (const item of value) {
     if (!item || typeof item !== "object") return false;
     const clip = item as VideoClip;
+    const at = clip.at ?? timelineEnd;
     if (typeof clip.id !== "string" || !clip.id || clip.id.length > 80 || ids.has(clip.id) ||
-      !Number.isFinite(clip.start) || !Number.isFinite(clip.end) || clip.start < previousEnd - 0.00001 || clip.end <= clip.start) return false;
+      !Number.isFinite(clip.start) || !Number.isFinite(clip.end) || clip.start < sourceEnd - 0.00001 ||
+      clip.end <= clip.start || !Number.isFinite(at) || at < timelineEnd - 0.00001 ||
+      (clip.timelineEnd !== undefined && (!Number.isFinite(clip.timelineEnd) || clip.timelineEnd < 0))) return false;
     ids.add(clip.id);
-    previousEnd = clip.end;
+    sourceEnd = clip.end;
+    timelineEnd = at + clip.end - clip.start;
   }
   return true;
 }
 
 export function timelineDuration(clips: VideoClip[]): number {
-  return clips.reduce((total, clip) => total + clip.end - clip.start, 0);
+  const positioned = positionedClips(clips);
+  return Math.max(0, ...positioned.map((clip) => clip.at + clip.end - clip.start), ...clips.map((clip) => clip.timelineEnd ?? 0));
 }
 
 export function timelineToSource(clips: VideoClip[], time: number): number {
-  let remaining = Math.max(0, time);
-  for (const clip of clips) {
-    const duration = clip.end - clip.start;
-    if (remaining < duration) return clip.start + remaining;
-    remaining -= duration;
+  const positioned = positionedClips(clips);
+  for (const clip of positioned) {
+    if (time < clip.at) return clip.start;
+    if (time < clip.at + clip.end - clip.start) return clip.start + time - clip.at;
   }
-  return clips.at(-1)?.end ?? 0;
+  return positioned.at(-1)?.end ?? 0;
 }
 
 export function sourceToTimeline(clips: VideoClip[], time: number): number {
-  let elapsed = 0;
-  for (const clip of clips) {
-    if (time < clip.start) return elapsed;
-    if (time < clip.end) return elapsed + time - clip.start;
-    elapsed += clip.end - clip.start;
+  const positioned = positionedClips(clips);
+  for (const clip of positioned) {
+    if (time < clip.start) return clip.at;
+    if (time < clip.end) return clip.at + time - clip.start;
   }
-  return elapsed;
+  const last = positioned.at(-1);
+  return last ? last.at + last.end - last.start : 0;
 }
 
 export function splitTimeline(clips: VideoClip[], time: number): VideoClip[] {
-  let offset = 0;
-  for (let index = 0; index < clips.length; index++) {
-    const clip = clips[index];
-    const cut = clip.start + time - offset;
+  const positioned = positionedClips(clips);
+  for (let index = 0; index < positioned.length; index++) {
+    const clip = positioned[index];
+    const cut = clip.start + time - clip.at;
     if (cut > clip.start + 0.01 && cut < clip.end - 0.01) {
-      return [...clips.slice(0, index), { ...clip, end: cut }, { id: crypto.randomUUID(), start: cut, end: clip.end }, ...clips.slice(index + 1)];
+      return [...positioned.slice(0, index), { ...clip, end: cut },
+        { ...clip, id: crypto.randomUUID(), start: cut, at: time }, ...positioned.slice(index + 1)];
     }
-    offset += clip.end - clip.start;
   }
   return clips;
 }
 
-/** Select a portion of an edited timeline, retaining source timestamps. */
+/** Select a portion of an edited timeline, retaining source timestamps and gaps. */
 export function sliceTimeline(clips: VideoClip[], start = 0, end = timelineDuration(clips)): VideoClip[] {
-  let offset = 0;
-  const result: VideoClip[] = [];
-  for (const clip of clips) {
-    const duration = clip.end - clip.start;
-    const from = Math.max(0, start - offset);
-    const to = Math.min(duration, end - offset);
-    if (to > from) result.push({ ...clip, start: clip.start + from, end: clip.start + to });
-    offset += duration;
-  }
-  return result;
+  return positionedClips(clips).flatMap((clip) => {
+    const from = Math.max(0, start - clip.at);
+    const to = Math.min(clip.end - clip.start, end - clip.at);
+    return to > from ? [{ ...clip, start: clip.start + from, end: clip.start + to, at: Math.max(clip.at, start) - start, timelineEnd: end - start }] : [];
+  });
 }
 
-/** Move playback over deleted spans; return true when a seek or stop was needed. */
+/** Move playback over removed source ranges for legacy, gap-free timelines. */
 export function keepPlaybackInTimeline(video: HTMLVideoElement, clips: VideoClip[]): boolean {
   if (!clips.length) return false;
   const time = video.currentTime;
@@ -77,18 +86,16 @@ export function keepPlaybackInTimeline(video: HTMLVideoElement, clips: VideoClip
     if (time <= clip.end + 0.15) {
       const next = clips[index + 1];
       if (next) { if (next.start > clip.end + 0.001) { video.currentTime = next.start; return true; } return false; }
-      video.pause();
-      video.currentTime = clip.end;
-      return true;
+      video.pause(); video.currentTime = clip.end; return true;
     }
   }
-  video.pause();
-  video.currentTime = clips[clips.length - 1].end;
-  return true;
+  video.pause(); video.currentTime = clips[clips.length - 1].end; return true;
 }
 
-/** Splitting alone does not change which part of the source is kept. */
 export function isUncutTimeline(clips: VideoClip[], duration: number): boolean {
-  if (!clips.length || !Number.isFinite(duration) || Math.abs(clips[0].start) > 0.00001 || Math.abs(clips[clips.length - 1].end - duration) > 0.00001) return false;
-  return clips.every((clip, index) => index === 0 || Math.abs(clip.start - clips[index - 1].end) < 0.00001);
+  const positioned = positionedClips(clips);
+  return Boolean(positioned.length) && Math.abs(timelineDuration(clips) - duration) < 0.00001 &&
+    positioned.every((clip) => Math.abs(clip.at - clip.start) < 0.00001) &&
+    Math.abs(positioned[0].start) < 0.00001 && Math.abs(positioned.at(-1)!.end - duration) < 0.00001 &&
+    positioned.every((clip, index) => index === 0 || Math.abs(clip.start - positioned[index - 1].end) < 0.00001);
 }
