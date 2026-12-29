@@ -42,7 +42,7 @@ import {
 } from "./model";
 import { getMockupCategories, getMockupTemplate, listMockupTemplates } from "./catalog";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
-import { loadMockupImage, renderMockup, screenBounds, type LoadedMockupImage } from "./render";
+import { loadMockupImage, renderMockup, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 
 type EditorSnapshot = { composition: MockupComposition; asset: MockupAsset | null };
 type CategoryFilter = "all" | MockupCategory;
@@ -151,6 +151,7 @@ export function DeviceMockupsEditor() {
   const [composition, setComposition] = useState<MockupComposition>(createDefaultComposition());
   const [asset, setAsset] = useState<MockupAsset | null>(null);
   const [sceneImage, setSceneImage] = useState<LoadedMockupImage | null>(null);
+  const [sceneLayers, setSceneLayers] = useState<MockupLayers>({});
   const [sceneTemplateId, setSceneTemplateId] = useState<string | null>(null);
   const [sceneFailedId, setSceneFailedId] = useState<string | null>(null);
   const [screenshotImage, setScreenshotImage] = useState<LoadedMockupImage | null>(null);
@@ -342,16 +343,22 @@ export function DeviceMockupsEditor() {
     setSceneImage(null);
     setSceneTemplateId(null);
     setSceneFailedId(null);
-    loadMockupImage(selectedTemplate.sceneSrc)
-      .then((image) => {
+    Promise.all([
+      loadMockupImage(selectedTemplate.sceneSrc),
+      selectedTemplate.screenMaskSrc ? loadMockupImage(selectedTemplate.screenMaskSrc) : Promise.resolve(undefined),
+      selectedTemplate.foregroundSrc ? loadMockupImage(selectedTemplate.foregroundSrc) : Promise.resolve(undefined),
+    ])
+      .then(([image, screenMask, foreground]) => {
         if (!active) return;
+        if (foreground && (foreground.width !== image.width || foreground.height !== image.height)) throw new Error("Foreground dimensions must match the scene.");
         setSceneImage(image);
+        setSceneLayers({ screenMask, foreground });
         setSceneTemplateId(selectedTemplate.id);
       })
       .catch(() => {
         if (!active) return;
         setSceneFailedId(selectedTemplate.id);
-        setError("This mockup scene could not be loaded.");
+        setError("This mockup scene or one of its layers could not be loaded.");
       });
     return () => { active = false; };
   }, [selectedTemplate?.id]);
@@ -391,11 +398,11 @@ export function DeviceMockupsEditor() {
       sceneImage.width !== selectedTemplate.sceneWidth || sceneImage.height !== selectedTemplate.sceneHeight ||
       (asset && (!screenshotImage || screenshotAssetId !== asset.id))) return;
     try {
-      renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, composition, !previewMode, 1);
+      renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, composition, !previewMode, 1, sceneLayers);
     } catch {
       setError("The mockup preview could not be rendered. Try another scene or screenshot.");
     }
-  }, [asset, composition, previewMode, sceneImage, sceneTemplateId, screenshotImage, screenshotAssetId, selectedTemplate]);
+  }, [asset, composition, previewMode, sceneImage, sceneLayers, sceneTemplateId, screenshotImage, screenshotAssetId, selectedTemplate]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -618,7 +625,7 @@ export function DeviceMockupsEditor() {
     setExportOpen(false);
     try {
       const canvas = document.createElement("canvas");
-      renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, compositionRef.current, false, compositionRef.current.outputScale);
+      renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, compositionRef.current, false, compositionRef.current.outputScale, sceneLayers);
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob((result) => result ? resolve(result) : reject(new Error("The image could not be created.")), exportFormat, exportFormat === "image/jpeg" ? 0.92 : undefined);
       });
@@ -920,6 +927,14 @@ export function DeviceMockupsEditor() {
                 <RotateCcw /> Reset crop
               </Button>
             </>}
+
+            {asset && <section className="space-y-4 border-t border-border pt-5" aria-labelledby="screen-light-title">
+              <div><h3 id="screen-light-title" className="text-xs font-semibold">Screen lighting</h3><p className="mt-1 text-xs text-muted-foreground">Adjust the screen to suit the scene.</p></div>
+              <RangeSetting id="mockup-reflection" label="Reflection" value={composition.reflection ?? 0} min={0} max={1} step={0.01} display={`${Math.round((composition.reflection ?? 0) * 100)}%`} onChange={(value) => updateComposition({ reflection: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
+              <RangeSetting id="mockup-brightness" label="Brightness" value={composition.brightness ?? 0} min={-1} max={1} step={0.01} display={`${Math.round((composition.brightness ?? 0) * 100)}%`} onChange={(value) => updateComposition({ brightness: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
+              <RangeSetting id="mockup-color-blend" label="Warmth" value={composition.colorBlend ?? 0} min={0} max={1} step={0.01} display={`${Math.round((composition.colorBlend ?? 0) * 100)}%`} onChange={(value) => updateComposition({ colorBlend: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
+              <Button variant="ghost" size="sm" className="gap-2 px-0 text-muted-foreground" onClick={() => updateComposition({ reflection: 0, brightness: 0, colorBlend: 0 })}><RotateCcw /> Reset lighting</Button>
+            </section>}
 
             {selectedTemplate && <section className="space-y-3 border-t border-border pt-5" aria-labelledby="output-size-title">
               <div>
