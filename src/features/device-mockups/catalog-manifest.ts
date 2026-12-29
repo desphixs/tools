@@ -1,4 +1,5 @@
 import type { MockupTemplate } from "./model";
+import { extraScenes } from "./extra-scenes";
 
 // Keep old versions and their assets when publishing a new version.
 export const catalogEntries: MockupTemplate[] = [
@@ -102,4 +103,5 @@ export const catalogEntries: MockupTemplate[] = [
     screenCorners: [{ x: 0.1495, y: 0.1084 }, { x: 0.7763, y: 0.1084 }, { x: 0.7763, y: 0.691 }, { x: 0.1495, y: 0.691 }],
     screenAspectRatio: 1.91, screenCornerRadius: 0,
   },
+  ...extraScenes,
 ];
