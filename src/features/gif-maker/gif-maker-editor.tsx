@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import {
   Download,
+  Copy,
   ArrowLeft,
   FileImage,
   FileVideo,
@@ -113,12 +114,18 @@ function SortableImageFrameRow({
   count,
   disabled,
   onMoveTo,
+  onDuplicate,
+  onRemove,
+  canDuplicate,
 }: {
   image: ImageFrame;
   index: number;
   count: number;
   disabled: boolean;
   onMoveTo: (position: number) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+  canDuplicate: boolean;
 }) {
   const { ref: setSortableRef, handleRef: setHandleRef, isDragging } = useSortable({ id: image.id, index, disabled });
 
@@ -128,7 +135,7 @@ function SortableImageFrameRow({
       role="listitem"
       aria-posinset={index + 1}
       aria-setsize={count}
-      className={`flex items-center gap-2 rounded-[var(--radius-control)] border border-border bg-background p-2 transition-[opacity,border-color,box-shadow] ${isDragging ? "border-primary/70 opacity-60 shadow-[var(--shadow-control)]" : ""}`}
+      className={`flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-border bg-background p-2 transition-[opacity,border-color,box-shadow] ${isDragging ? "border-primary/70 opacity-60 shadow-[var(--shadow-control)]" : ""}`}
     >
       <div className="relative size-10 shrink-0 overflow-hidden rounded border border-border bg-white">
         <Image src={image.url} alt="" fill unoptimized className="object-contain" sizes="40px" />
@@ -164,6 +171,8 @@ function SortableImageFrameRow({
             <option key={position} value={position}>{position + 1}</option>
           ))}
         </select>
+        <Button type="button" variant="ghost" size="icon" className="size-10" aria-label={`Duplicate frame ${index + 1}, ${image.file.name}`} title="Duplicate frame" disabled={disabled || !canDuplicate} onClick={onDuplicate}><Copy aria-hidden="true" /></Button>
+        <Button type="button" variant="ghost" size="icon" className="size-10" aria-label={`Remove frame ${index + 1}, ${image.file.name}`} title="Remove frame" disabled={disabled} onClick={onRemove}><Trash2 aria-hidden="true" /></Button>
       </div>
     </div>
   );
@@ -192,6 +201,7 @@ export function GifMakerEditor() {
   const [draggingFiles, setDraggingFiles] = useState(false);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const addImageInputRef = useRef<HTMLInputElement>(null);
   const ownedSourceUrls = useRef(new Set<string>());
   const activeExport = useRef<ActiveExport | null>(null);
 
@@ -275,12 +285,13 @@ export function GifMakerEditor() {
     }
   }, [clearGenerated, releaseUrl, trackUrl, video]);
 
-  const handleImageFiles = useCallback(async (selectedFiles: File[]) => {
+  const handleImageFiles = useCallback(async (selectedFiles: File[], append = false) => {
     if (!selectedFiles.length) return;
     setError(null);
     setNotice(null);
-    if (selectedFiles.length < MIN_IMAGE_FRAMES || selectedFiles.length > MAX_IMAGE_FRAMES) {
-      setError(`Choose between ${MIN_IMAGE_FRAMES} and ${MAX_IMAGE_FRAMES} images for one GIF.`);
+    const existing = append ? images : [];
+    if (existing.length + selectedFiles.length > MAX_IMAGE_FRAMES) {
+      setError(`A GIF can have up to ${MAX_IMAGE_FRAMES} images. Choose fewer images.`);
       return;
     }
     if (selectedFiles.some((file) => !isSupportedImageFile(file))) {
@@ -291,17 +302,17 @@ export function GifMakerEditor() {
       setError(`Each image must be ${formatBytes(MAX_IMAGE_BYTES)} or smaller.`);
       return;
     }
-    if (selectedFiles.reduce((total, file) => total + file.size, 0) > MAX_TOTAL_IMAGE_BYTES) {
-      setError(`The selected images are larger than ${formatBytes(MAX_TOTAL_IMAGE_BYTES)} combined. Choose fewer or smaller files.`);
+    if (selectedFiles.reduce((total, file) => total + file.size, existing.reduce((total, frame) => total + frame.file.size, 0)) > MAX_TOTAL_IMAGE_BYTES) {
+      setError(`The image sequence would exceed ${formatBytes(MAX_TOTAL_IMAGE_BYTES)}. Choose fewer or smaller files.`);
       return;
     }
 
     const urls: string[] = [];
     setPreparingSources(true);
     try {
-      let totalPixels = 0;
+      let totalPixels = existing.reduce((total, frame) => total + frame.width * frame.height, 0);
       const nextImages: ImageFrame[] = [];
-      for (const [index, file] of selectedFiles.entries()) {
+      for (const file of selectedFiles) {
         const url = trackUrl(file);
         urls.push(url);
         const loaded = await loadImage(url);
@@ -312,14 +323,16 @@ export function GifMakerEditor() {
         if (totalPixels > MAX_SEQUENCE_PIXELS) {
           throw new Error("These images contain too many pixels to process together. Choose fewer or smaller images.");
         }
-        nextImages.push({ id: `frame-${index + 1}:${file.name}`, file, url, width: loaded.width, height: loaded.height, image: loaded.image });
+        nextImages.push({ id: crypto.randomUUID(), file, url, width: loaded.width, height: loaded.height, image: loaded.image });
       }
       const previous = images;
       clearGenerated();
-      setImages(nextImages);
-      setSelectedFrame(0);
-      for (const image of previous) releaseUrl(image.url);
-      setNotice(`${nextImages.length} images loaded in the selected order.`);
+      setImages([...existing, ...nextImages]);
+      if (!append) {
+        setSelectedFrame(0);
+        for (const image of previous) releaseUrl(image.url);
+      }
+      setNotice(`${nextImages.length} ${nextImages.length === 1 ? "image" : "images"} ${append ? "added" : "loaded"}.`);
     } catch (loadError) {
       for (const url of urls) releaseUrl(url);
       setError(createAbortMessage(loadError));
@@ -360,6 +373,36 @@ export function GifMakerEditor() {
       setSelectedFrame(0);
     }
   }, [clearGenerated, images, mode, releaseUrl, video]);
+
+  const canDuplicateImage = useCallback((image: ImageFrame) => (
+    images.length < MAX_IMAGE_FRAMES &&
+    images.reduce((total, frame) => total + frame.file.size, image.file.size) <= MAX_TOTAL_IMAGE_BYTES &&
+    images.reduce((total, frame) => total + frame.width * frame.height, image.width * image.height) <= MAX_SEQUENCE_PIXELS
+  ), [images]);
+
+  const duplicateImage = useCallback((index: number) => {
+    const image = images[index];
+    if (!image || !canDuplicateImage(image)) return;
+    const next = [...images];
+    next.splice(index + 1, 0, { ...image, id: crypto.randomUUID() });
+    setImages(next);
+    setSelectedFrame((current) => current > index ? current + 1 : current);
+    clearGenerated();
+    setError(null);
+    setNotice(`Duplicated frame ${index + 1}.`);
+  }, [canDuplicateImage, clearGenerated, images]);
+
+  const removeImage = useCallback((index: number) => {
+    const image = images[index];
+    if (!image) return;
+    const next = images.filter((_, frameIndex) => frameIndex !== index);
+    setImages(next);
+    setSelectedFrame((current) => current > index ? current - 1 : current === index ? Math.min(index, Math.max(0, next.length - 1)) : current);
+    if (!next.some((frame) => frame.url === image.url)) releaseUrl(image.url);
+    clearGenerated();
+    setError(null);
+    setNotice(`Removed frame ${index + 1}.`);
+  }, [clearGenerated, images, releaseUrl]);
 
   const moveImage = useCallback((index: number, target: number) => {
     const image = images[index];
@@ -553,6 +596,7 @@ export function GifMakerEditor() {
       <main className="mx-auto w-full max-w-7xl px-4 pb-28 pt-7 sm:px-6 lg:px-8 lg:pb-12">
         <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,.mp4,.webm" className="sr-only" tabIndex={-1} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void handleVideoFile(file); }} />
         <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple className="sr-only" tabIndex={-1} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void handleImageFiles(files); }} />
+        <input ref={addImageInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple className="sr-only" tabIndex={-1} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void handleImageFiles(files, true); }} />
         <div className="mb-6 flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
             <Link href="/" aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link>
@@ -579,7 +623,7 @@ export function GifMakerEditor() {
               {preparingSources ? <LoaderCircle className="size-8 animate-spin motion-reduce:animate-none text-muted-foreground" aria-hidden="true" /> : mode === "video" ? <FileVideo className="size-8 text-muted-foreground" aria-hidden="true" /> : <Images className="size-8 text-muted-foreground" aria-hidden="true" />}
               <div className="space-y-1">
                 <h2 className="text-lg font-semibold">{preparingSources ? "Loading media…" : mode === "video" ? "Add a video" : "Add images"}</h2>
-                <p className="text-sm text-muted-foreground">{mode === "video" ? "Drop one MP4 or WebM here, up to 100 MB." : "Drop 2–30 PNG, JPEG or WebP images here."}</p>
+                <p className="text-sm text-muted-foreground">{mode === "video" ? "Drop one MP4 or WebM here, up to 100 MB." : "Drop up to 30 PNG, JPEG or WebP images here."}</p>
                 <p className="text-xs text-muted-foreground">{mode === "video" ? "Choose up to 10 seconds for your GIF." : "Up to 40 MB per image and 120 MB total."}</p>
               </div>
               <Button type="button" onClick={() => (mode === "video" ? videoInputRef.current : imageInputRef.current)?.click()} disabled={busy || preparingSources}>
@@ -741,6 +785,7 @@ export function GifMakerEditor() {
                       </button>
                     ) : (
                       <div className="space-y-3">
+                        <Button type="button" variant="outline" className="w-full" onClick={() => addImageInputRef.current?.click()} disabled={busy || preparingSources || images.length >= MAX_IMAGE_FRAMES}><Plus data-icon="inline-start" /> Add images</Button>
                         <DragDropProvider onDragEnd={handleImageDragEnd}>
                           <div className="space-y-2 pr-1" role="list" aria-label="Image frame order">
                             {images.map((image, index) => (
@@ -751,11 +796,14 @@ export function GifMakerEditor() {
                                 count={images.length}
                                 disabled={busy || preparingSources}
                                 onMoveTo={(position) => moveImage(index, position)}
+                                onDuplicate={() => duplicateImage(index)}
+                                onRemove={() => removeImage(index)}
+                                canDuplicate={canDuplicateImage(image)}
                               />
                             ))}
                           </div>
                         </DragDropProvider>
-                        <p className="text-xs text-muted-foreground">Drag a frame or choose its position.</p>
+                        <p className="text-xs text-muted-foreground">Drag a frame or choose its position. The sequence can contain up to {MAX_IMAGE_FRAMES} frames; file size and pixel limits also apply.</p>
                         <Field label="Duration per image" hint={`${settings.frameDuration} ms`}>
                           <div className="flex items-center gap-3">
                             <input aria-label="Duration per image" type="range" min={MIN_FRAME_DURATION} max={2_000} step={50} value={settings.frameDuration} onChange={(event) => updateSettings({ frameDuration: Number(event.target.value) })} className={rangeClassName} disabled={busy} />
