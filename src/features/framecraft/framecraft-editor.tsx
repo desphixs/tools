@@ -65,6 +65,7 @@ import { ScreenshotControls } from "./components/screenshot-controls";
 import { canvasPresets, type CanvasPreset } from "./presets";
 import { loadVideo, MAX_VIDEO_BYTES, VIDEO_TYPES, downloadBlob } from "./video";
 import { exportStyledVideo } from "./video-export";
+import { scheduleVideoFrames } from "./video-frames";
 import { cropComposition, HANDOFF_KEY, type RecordingCrop } from "./recording-crop";
 
 const FRAMECRAFT_UI_PREFERENCES_KEY = "framecraft:ui-preferences:v1";
@@ -444,12 +445,12 @@ export function FramecraftEditor() {
       draw();
       const source = composition.screenshot.assetId ? images.get(composition.screenshot.assetId)?.image : undefined;
       if (source instanceof HTMLVideoElement) {
-        let frame = 0;
-        const tick = () => { if (!source.paused && !source.ended) { draw(); frame = requestAnimationFrame(tick); } };
-        source.addEventListener("play", tick);
+        let cancelFrames = () => {};
+        const startFrames = () => { cancelFrames(); cancelFrames = scheduleVideoFrames(source, draw); };
+        source.addEventListener("play", startFrames);
         source.addEventListener("seeked", draw);
-        if (!source.paused) tick();
-        return () => { source.removeEventListener("play", tick); source.removeEventListener("seeked", draw); cancelAnimationFrame(frame); };
+        if (!source.paused) startFrames();
+        return () => { source.removeEventListener("play", startFrames); source.removeEventListener("seeked", draw); cancelFrames(); };
       }
     } catch {
       errorTimer = window.setTimeout(() => setError("The preview could not be rendered. Try reducing the canvas size or reloading the image."), 0);

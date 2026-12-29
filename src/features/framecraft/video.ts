@@ -1,4 +1,4 @@
-﻿export const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
 export const VIDEO_TYPES = ["video/webm", "video/mp4"];
 
 export async function loadVideo(blob: Blob): Promise<{ video: HTMLVideoElement; url: string; width: number; height: number; duration: number }> {
@@ -22,7 +22,7 @@ export async function loadVideo(blob: Blob): Promise<{ video: HTMLVideoElement; 
 }
 
 export function recorderMimeType(): string {
-  return ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+  return ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm", "video/mp4"].find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 
 export function downloadBlob(blob: Blob, filename: string) {

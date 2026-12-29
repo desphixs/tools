@@ -1,6 +1,7 @@
 import type { Composition } from "./model";
 import { renderComposition, type LoadedImage } from "./render";
 import { loadVideo, recorderMimeType } from "./video";
+import { scheduleVideoFrames } from "./video-frames";
 
 /** Render in real time so the source audio and rendered frames remain synchronized. */
 export async function exportStyledVideo(options: {
@@ -30,7 +31,7 @@ export async function exportStyledVideo(options: {
   const output = new MediaStream([...videoStream.getVideoTracks(), ...destination.stream.getAudioTracks()]);
   const recorder = new MediaRecorder(output, { mimeType, videoBitsPerSecond: options.bitsPerSecond, audioBitsPerSecond: 128000 });
   const chunks: Blob[] = [];
-  let animation = 0;
+  let cancelFrames = () => {};
   let failure: Error | null = null;
   const finished = new Promise<Blob>((resolve, reject) => {
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
@@ -70,13 +71,13 @@ export async function exportStyledVideo(options: {
     recorder.start();
     const tick = () => {
       if (recorder.state !== "recording") return;
-      try { draw(); if (options.endTime !== undefined && source.video.currentTime >= options.endTime) { stop(); return; } animation = requestAnimationFrame(tick); }
+      try { draw(); if (options.endTime !== undefined && source.video.currentTime >= options.endTime) stop(); }
       catch { stop(new Error("Video rendering failed. Try a smaller canvas.")); }
     };
-    tick();
+    cancelFrames = scheduleVideoFrames(source.video, tick);
     return await finished;
   } finally {
-    cancelAnimationFrame(animation);
+    cancelFrames();
     if (recorder.state !== "inactive") recorder.stop();
     source.video.pause();
     source.video.removeAttribute("src");
