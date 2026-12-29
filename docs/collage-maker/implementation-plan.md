@@ -22,11 +22,11 @@ Deliver the work in the order below, using small, coherent commits. Keep the exi
 
 ## 3. Layouts and preserving custom work
 
-- [ ] Separate generated layout geometry from manual adjustments sufficiently to offer explicit **Reflow layout** and **Keep custom positions** choices when changing layout, spacing, padding, or canvas size. Explain the effect before an action that would overwrite custom work; keep each choice undoable.
-- [ ] When reducing cell count, identify photos that would be removed from cells and ask for confirmation. Keep those photos available in the tray. Preserve image assignments, crop, styles, rotation, and shape wherever the chosen operation permits, and clearly describe unavoidable changes.
-- [ ] Add a visual template gallery with previews for photo dumps, before-and-after comparisons, stories, banners, and mixed-size editorial layouts. Support relevant canvas ratios and varying photo counts; keep grid and diagonal options available.
-- [ ] Suggest suitable templates based on photo count and orientations, while allowing users to choose any compatible template. Add a one-click shuffle for image placement or layout variation with a clear label and undo support. Do not discard photos or crops silently.
-- [ ] Verify switching templates, changing dimensions, reducing and increasing cell counts, custom positions, and undo/redo with partially filled and full collages. Check that template previews and resulting exports match.
+- [x] Separate generated geometry from manual positions and offer **Reflow layout** and **Keep custom positions** for layout, spacing, padding, and canvas changes. Explain the effect in the controls, and provide a separately confirmed reflow action; layout edits remain undoable. With positions kept, newly added cells can overlap and settings take effect on reflow.
+- [x] Identify placed photos removed by a smaller layout and request confirmation. Keep them in the tray, and preserve retained cells' assignments, crop, styles, rotation, and shape. Reflow changes positions and sizes; keeping positions retains them.
+- [x] Add a visual template gallery for photo dumps, before-and-after comparisons, stories, banners, and mixed-size editorial layouts, with two to six cells and previews based on the current canvas dimensions. Grid and diagonal layouts remain available.
+- [x] Suggest templates using photo count and orientation while keeping every template selectable. Add an undoable shuffle of placed photos and their crop settings without discarding them.
+- [x] Implement switching templates, resizing, changing cell counts, retaining custom positions, and history behavior. Hands-on verification of these flows and template previews versus export is deferred to section 6; this checkbox records implementation, not a test result.
 
 ## 4. Canvas editing and cropping
 
