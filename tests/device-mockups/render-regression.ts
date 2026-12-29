@@ -60,7 +60,8 @@ export async function runDeviceMockupRegression() {
   }
 
   const template: MockupTemplate = {
-    id: "regression", version: 1, name: "Regression", category: "monitor", orientation: "landscape", tags: [], license: "test", description: "",
+    ...templates[0],
+    id: "regression", version: 1, name: "Regression", category: "monitor", description: "",
     previewSrc: "/mockups/test", sceneSrc: "/mockups/test", sceneWidth: 100, sceneHeight: 100,
     screenCorners: [{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.1 }, { x: 0.9, y: 0.9 }, { x: 0.1, y: 0.9 }],
     screenAspectRatio: 1, screenCornerRadius: 0,

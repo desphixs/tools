@@ -8,6 +8,8 @@ The current exporter has four placements and a four-output limit. Device Mockups
 
 ## 1. Establish the baseline and fix screen alignment
 
+**Implementation status:** screen geometry and compositing support have been implemented, and calibration inputs and a browser regression harness have been added. End-to-end baseline, visual calibration review, automated checks, and preview/export verification are deferred until the final section at the user's request. Do not treat the alignment or exports as verified until those checks are complete.
+
 - [ ] Exercise both tools end to end with representative images; record existing behavior, mobile and desktop issues, performance, and export results. Preserve user drafts during testing.
 - [ ] Inspect each existing mockup at native resolution using a high-contrast grid, edge lines, and distinct corner markers. Calibrate all four screen corners, screen aspect ratio, and corner radius against the visible display; check for distortion, exposed screen, and bezel overlap.
 - [ ] Extend the template and renderer to support a precise screen mask and optional foreground overlay. Use them for irregular edges, rounded screens, notches, reflections, or foreground objects where required. Retain the existing perspective mapping and provide a compatible path for existing templates and projects.
