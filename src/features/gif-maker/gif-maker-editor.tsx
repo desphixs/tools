@@ -187,6 +187,7 @@ export function GifMakerEditor() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const ownedSourceUrls = useRef(new Set<string>());
@@ -235,13 +236,10 @@ export function GifMakerEditor() {
     clearGenerated();
   }, [clearGenerated]);
 
-  const handleVideoFile = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
+  const handleVideoFile = useCallback(async (file?: File) => {
     if (!file) return;
     setError(null);
     setNotice(null);
-    clearGenerated();
     if (!isSupportedVideoFile(file)) {
       setError("Choose an MP4 or WebM video. Other formats are not supported in this version.");
       return;
@@ -258,6 +256,7 @@ export function GifMakerEditor() {
         throw new Error("This video's dimensions are too large to process in the browser. Choose a smaller video.");
       }
       const previous = video;
+      clearGenerated();
       setVideo({ file, url, ...metadata });
       setClipStart(0);
       setClipEnd(Math.min(metadata.duration, MAX_VIDEO_CLIP_SECONDS));
@@ -271,13 +270,10 @@ export function GifMakerEditor() {
     }
   }, [clearGenerated, releaseUrl, trackUrl, video]);
 
-  const handleImageFiles = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFiles = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
+  const handleImageFiles = useCallback(async (selectedFiles: File[]) => {
     if (!selectedFiles.length) return;
     setError(null);
     setNotice(null);
-    clearGenerated();
     if (selectedFiles.length < MIN_IMAGE_FRAMES || selectedFiles.length > MAX_IMAGE_FRAMES) {
       setError(`Choose between ${MIN_IMAGE_FRAMES} and ${MAX_IMAGE_FRAMES} images for one GIF.`);
       return;
@@ -299,7 +295,8 @@ export function GifMakerEditor() {
     setPreparingSources(true);
     try {
       let totalPixels = 0;
-      const nextImages = await Promise.all(selectedFiles.map(async (file, index) => {
+      const nextImages: ImageFrame[] = [];
+      for (const [index, file] of selectedFiles.entries()) {
         const url = trackUrl(file);
         urls.push(url);
         const loaded = await loadImage(url);
@@ -310,9 +307,10 @@ export function GifMakerEditor() {
         if (totalPixels > MAX_SEQUENCE_PIXELS) {
           throw new Error("These images contain too many pixels to process together. Choose fewer or smaller images.");
         }
-        return { id: `frame-${index + 1}:${file.name}`, file, url, width: loaded.width, height: loaded.height, image: loaded.image } satisfies ImageFrame;
-      }));
+        nextImages.push({ id: `frame-${index + 1}:${file.name}`, file, url, width: loaded.width, height: loaded.height, image: loaded.image });
+      }
       const previous = images;
+      clearGenerated();
       setImages(nextImages);
       setSelectedFrame(0);
       for (const image of previous) releaseUrl(image.url);
@@ -324,6 +322,23 @@ export function GifMakerEditor() {
       setPreparingSources(false);
     }
   }, [clearGenerated, images, releaseUrl, trackUrl]);
+
+  const handleDrop = useCallback((event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setDraggingFiles(false);
+    if (busy || preparingSources) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    if (mode === "video") {
+      if (files.length !== 1) {
+        setError("Choose one MP4 or WebM video.");
+        return;
+      }
+      void handleVideoFile(files[0]);
+    } else {
+      void handleImageFiles(files);
+    }
+  }, [busy, handleImageFiles, handleVideoFile, mode, preparingSources]);
 
   const clearCurrentSource = useCallback(() => {
     clearGenerated();
@@ -525,10 +540,13 @@ export function GifMakerEditor() {
   const shownImage = images[selectedFrame] ?? images[0] ?? null;
   const stageStyle = { aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}` };
   const sourceFit = settings.aspect === "original" ? "contain" : settings.fit;
+  const hasSource = mode === "video" ? Boolean(video) : images.length > 0;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
       <main className="mx-auto w-full max-w-7xl px-4 pb-28 pt-7 sm:px-6 lg:px-8 lg:pb-12">
+        <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,.mp4,.webm" className="sr-only" tabIndex={-1} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void handleVideoFile(file); }} />
+        <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple className="sr-only" tabIndex={-1} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void handleImageFiles(files); }} />
         <div className="mb-6 flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
             <Link href="/" aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link>
@@ -538,7 +556,35 @@ export function GifMakerEditor() {
           <p className="ml-10 max-w-2xl text-sm text-muted-foreground">Turn a short video or a set of images into a looping GIF. Your files stay on this device.</p>
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+        {!hasSource ? (
+          <section className="mx-auto max-w-2xl space-y-4" aria-label="Add media">
+            <Tabs value={mode} onValueChange={onModeChange}>
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="video" disabled={busy || preparingSources}>Video</TabsTrigger>
+                <TabsTrigger value="images" disabled={busy || preparingSources}>Images</TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <div
+              onDragOver={(event) => { event.preventDefault(); if (!busy && !preparingSources) setDraggingFiles(true); }}
+              onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingFiles(false); }}
+              onDrop={handleDrop}
+              className={`flex min-h-72 flex-col items-center justify-center gap-4 rounded-[var(--radius-card)] border border-dashed p-6 text-center transition-colors ${draggingFiles ? "border-primary bg-primary/5" : "border-border bg-muted/30"}`}
+            >
+              {preparingSources ? <LoaderCircle className="size-8 animate-spin motion-reduce:animate-none text-muted-foreground" aria-hidden="true" /> : mode === "video" ? <FileVideo className="size-8 text-muted-foreground" aria-hidden="true" /> : <Images className="size-8 text-muted-foreground" aria-hidden="true" />}
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold">{preparingSources ? "Loading media…" : mode === "video" ? "Add a video" : "Add images"}</h2>
+                <p className="text-sm text-muted-foreground">{mode === "video" ? "Drop one MP4 or WebM here, up to 100 MB." : "Drop 2–30 PNG, JPEG or WebP images here."}</p>
+                <p className="text-xs text-muted-foreground">{mode === "video" ? "Choose up to 10 seconds for your GIF." : "Up to 40 MB per image and 120 MB total."}</p>
+              </div>
+              <Button type="button" onClick={() => (mode === "video" ? videoInputRef.current : imageInputRef.current)?.click()} disabled={busy || preparingSources}>
+                {mode === "video" ? "Choose video" : "Choose images"}
+              </Button>
+              <p className="text-xs text-muted-foreground">Your files stay on this device.</p>
+            </div>
+            {error && <p className="rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
+            {notice && !error && <p className="text-sm text-muted-foreground" role="status">{notice}</p>}
+          </section>
+        ) : <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
           <div className="space-y-5">
             <Card>
               <CardHeader className="gap-1 border-b border-border/70 pb-4">
@@ -666,7 +712,6 @@ export function GifMakerEditor() {
                     <TabsTrigger value="images" disabled={busy || preparingSources}><Images data-icon="inline-start" /> From images</TabsTrigger>
                   </TabsList>
                   <TabsContent value="video" className="mt-4 space-y-4 outline-none">
-                    <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,.mp4,.webm" className="sr-only" onChange={handleVideoFile} />
                     {!video ? (
                       <button type="button" onClick={() => videoInputRef.current?.click()} disabled={preparingSources || busy} className="flex min-h-28 w-full flex-col items-center justify-center gap-2 rounded-[var(--radius-control)] border border-dashed border-border bg-muted/30 p-4 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60">
                         {preparingSources ? <LoaderCircle className="size-5 animate-spin" aria-hidden="true" /> : <FileVideo className="size-5" aria-hidden="true" />}
@@ -702,7 +747,6 @@ export function GifMakerEditor() {
                   </TabsContent>
 
                   <TabsContent value="images" className="mt-4 space-y-4 outline-none">
-                    <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple className="sr-only" onChange={handleImageFiles} />
                     {images.length === 0 ? (
                       <button type="button" onClick={() => imageInputRef.current?.click()} disabled={preparingSources || busy} className="flex min-h-28 w-full flex-col items-center justify-center gap-2 rounded-[var(--radius-control)] border border-dashed border-border bg-muted/30 p-4 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60">
                         {preparingSources ? <LoaderCircle className="size-5 animate-spin" aria-hidden="true" /> : <FileImage className="size-5" aria-hidden="true" />}
@@ -794,10 +838,10 @@ export function GifMakerEditor() {
               <p>Source files are held in memory while this page is open. Leaving the page clears your current edit.</p>
             </div>
           </div>
-        </div>
+        </div>}
 
       </main>
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-control)] backdrop-blur lg:hidden">
+      {hasSource && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-control)] lg:hidden">
         <div className="mx-auto flex w-full max-w-xl items-center gap-3">
           {busy ? (
             <div className="flex min-w-0 flex-1 items-center gap-3" role="status" aria-live="polite">
@@ -816,7 +860,7 @@ export function GifMakerEditor() {
           )}
           {busy && <Button variant="outline" onClick={cancelExport}>Cancel</Button>}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
