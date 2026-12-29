@@ -31,6 +31,8 @@ export type CollageCell = {
 
 export type CollageComposition = {
   version: 1;
+  /** Ordered photo library. Older projects derive this from placed cells. */
+  photoIds?: string[];
   canvas: { width: number; height: number; radius: number };
   background: {
     type: "solid" | "gradient" | "image";
@@ -67,6 +69,7 @@ export const MAX_CANVAS_PIXELS = 16_000_000;
 export const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
 export const MAX_PROJECT_BYTES = 120 * 1024 * 1024;
 export const MAX_CELLS = 36;
+export const MAX_PHOTOS = 100;
 export const MAX_SOURCE_DIMENSION = 16_000;
 export const MAX_SOURCE_PIXELS = 32_000_000;
 
@@ -82,6 +85,7 @@ export function createCell(index: number, x: number, y: number, width: number, h
 export function createDefaultComposition(): CollageComposition {
   const composition: CollageComposition = {
     version: 1,
+    photoIds: [],
     canvas: { width: 1200, height: 675, radius: 0 },
     background: { type: "solid", color: "#b9f1c2", gradientFrom: "#e5dcff", gradientTo: "#f2ded4", gradientAngle: 135, imageId: null, imageFit: "cover", imageZoom: 1, imageX: 0, imageY: 0 },
     layout: { type: "grid", rows: 2, columns: 4, gap: 28, padding: 72 },
@@ -89,6 +93,14 @@ export function createDefaultComposition(): CollageComposition {
   };
   composition.cells = createGridCells(composition, 2, 4).map((cell, index) => ({ ...cell, id: `cell-${index + 1}` }));
   return composition;
+}
+
+export function photoIdsFor(composition: CollageComposition): string[] {
+  return [...new Set([...(composition.photoIds ?? []), ...composition.cells.map((cell) => cell.assetId).filter((id): id is string => Boolean(id))])];
+}
+
+export function projectAssetIds(composition: CollageComposition): string[] {
+  return [...new Set([...photoIdsFor(composition), ...(composition.background.imageId ? [composition.background.imageId] : [])])];
 }
 
 export function createGridCells(composition: CollageComposition, rows: number, columns: number, previous = composition.cells): CollageCell[] {
@@ -146,6 +158,7 @@ export function validateComposition(value: unknown): value is CollageComposition
   const color = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
   const id = (v: unknown) => v === null || (typeof v === "string" && v.length > 0 && v.length <= 80);
   return data.version === 1 &&
+    (data.photoIds === undefined || (Array.isArray(data.photoIds) && data.photoIds.length <= MAX_PHOTOS && data.photoIds.every((value) => typeof value === "string" && value.length > 0 && value.length <= 80) && new Set(data.photoIds).size === data.photoIds.length)) &&
     Number.isInteger(data.canvas?.width) && Number.isInteger(data.canvas?.height) &&
     data.canvas.width >= 200 && data.canvas.width <= MAX_CANVAS_DIMENSION && data.canvas.height >= 200 && data.canvas.height <= MAX_CANVAS_DIMENSION && data.canvas.width * data.canvas.height <= MAX_CANVAS_PIXELS &&
     num(data.canvas.radius, 0, 1000) &&
@@ -160,5 +173,5 @@ export function validateComposition(value: unknown): value is CollageComposition
 export function validateProject(value: unknown): value is CollageProjectFile {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const project = value as CollageProjectFile;
-  return project.kind === "collage-maker-project" && project.version === 1 && typeof project.createdAt === "string" && validateComposition(project.composition) && Array.isArray(project.assets) && project.assets.length <= MAX_CELLS + 1 && project.assets.every((asset) => Boolean(asset && typeof asset === "object") && typeof asset.id === "string" && typeof asset.name === "string" && typeof asset.mimeType === "string" && /^image\/(png|jpeg|webp)$/i.test(asset.mimeType) && typeof asset.dataUrl === "string" && asset.dataUrl.length <= MAX_PROJECT_BYTES * 1.4) && new Set(project.assets.map((asset) => asset.id)).size === project.assets.length;
+  return project.kind === "collage-maker-project" && project.version === 1 && typeof project.createdAt === "string" && validateComposition(project.composition) && Array.isArray(project.assets) && project.assets.length <= MAX_PHOTOS + 1 && project.assets.every((asset) => Boolean(asset && typeof asset === "object") && typeof asset.id === "string" && typeof asset.name === "string" && typeof asset.mimeType === "string" && /^image\/(png|jpeg|webp)$/i.test(asset.mimeType) && typeof asset.dataUrl === "string" && asset.dataUrl.length <= MAX_PROJECT_BYTES * 1.4) && new Set(project.assets.map((asset) => asset.id)).size === project.assets.length;
 }

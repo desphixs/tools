@@ -11,9 +11,9 @@ import { Button } from "@/components/ui/button";
 import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_CELLS, MAX_PROJECT_BYTES, MAX_SOURCE_DIMENSION,
+  MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_CELLS, MAX_PHOTOS, MAX_PROJECT_BYTES, MAX_SOURCE_DIMENSION,
   MAX_SOURCE_PIXELS, MAX_UPLOAD_BYTES, createDefaultComposition, createDiagonalCells,
-  createGridCells, validateComposition, validateProject,
+  createGridCells, photoIdsFor, projectAssetIds, validateComposition, validateProject,
   type CollageAsset, type CollageCell, type CollageComposition, type CollageProjectFile,
 } from "./model";
 import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob } from "./storage";
@@ -328,9 +328,10 @@ export function CollageEditor() {
     setNotice(null);
     setBusy("Adding images?");
     try {
-      const candidates = target ? incoming.slice(0, 1) : incoming.slice(0, MAX_CELLS);
+      const available = Math.max(0, MAX_PHOTOS - photoIdsFor(compositionRef.current).length);
+      const candidates = incoming.slice(0, target ? Math.min(1, available) : available);
       const failures: string[] = [];
-      if (incoming.length > candidates.length) failures.push(`${incoming.length - candidates.length} file(s) skipped. ${target ? "Choose one image for a cell." : `A collage can contain up to ${MAX_CELLS} cells.`}`);
+      if (incoming.length > candidates.length) failures.push(`${incoming.length - candidates.length} file(s) skipped. ${target && available ? "Choose one image for a cell." : `A project can contain up to ${MAX_PHOTOS} photos.`}`);
       const added: CollageAsset[] = [];
       for (const file of candidates) {
         try { added.push(await saveAsset(file)); }
@@ -343,10 +344,9 @@ export function CollageEditor() {
       if (target) {
         const cell = current.cells.find((item) => item.id === target.id);
         if (!cell || cell.assetId !== target.assetId) {
-          setError("The selected cell changed while the image was loading. Select it and try again.");
-          return;
-        }
-        slots = [cell.id];
+          failures.push("The selected cell changed while the image was loading. The photo is in the tray.");
+          slots = [];
+        } else slots = [cell.id];
       } else {
         const empty = current.cells.filter((cell) => !cell.assetId);
         slots = empty.map((cell) => cell.id);
@@ -363,12 +363,14 @@ export function CollageEditor() {
         }
       }
       const count = Math.min(slots.length, added.length);
-      if (count < added.length) failures.push(`${added.length - count} image(s) could not be placed. Add empty cells and try again.`);
-      if (count > 0) {
+      if (count < added.length) failures.push(`${added.length - count} image(s) were added to the photo tray without being placed.`);
+      {
         const assignments = new Map(slots.slice(0, count).map((id, index) => [id, added[index].id]));
-        oneEdit(() => ({ ...current, cells: current.cells.map((cell) => assignments.has(cell.id) ? { ...cell, assetId: assignments.get(cell.id)!, cropZoom: 1, cropX: 0, cropY: 0, fit: "cover" } : cell) }));
+        oneEdit(() => ({ ...current, photoIds: [...photoIdsFor(current), ...added.map((asset) => asset.id)], cells: current.cells.map((cell) => assignments.has(cell.id) ? { ...cell, assetId: assignments.get(cell.id)!, cropZoom: 1, cropX: 0, cropY: 0, fit: "cover" } : cell) }));
+        if (count > 0) {
         setSelectedId(slots[0]);
         setPanel("cell");
+        }
         setAssetRevision((value) => value + 1);
       }
       if (failures.length) setError(failures.join(" "));
@@ -404,7 +406,7 @@ export function CollageEditor() {
 
   const createProjectFile = async (): Promise<CollageProjectFile> => {
     const current = compositionRef.current;
-    const ids = [...new Set([current.background.imageId, ...current.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))];
+    const ids = projectAssetIds(current);
     const assets: CollageProjectFile["assets"] = [];
     let totalBytes = 0;
     for (const id of ids) {
@@ -447,7 +449,7 @@ export function CollageEditor() {
     try {
       const raw: unknown = JSON.parse(await file.text());
       if (!validateProject(raw)) throw new Error("This is not a supported Collage Maker project file.");
-      const referencedIds = new Set([raw.composition.background.imageId, ...raw.composition.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)));
+      const referencedIds = new Set(projectAssetIds(raw.composition));
       const projectIds = new Set(raw.assets.map((asset) => asset.id));
       if (referencedIds.size !== projectIds.size || [...referencedIds].some((id) => !projectIds.has(id))) throw new Error("This project is missing one or more images used by the collage.");
       let totalBytes = 0;
@@ -462,8 +464,9 @@ export function CollageEditor() {
         volatileAssetsRef.current.set(asset.id, asset);
         await collageStorage.saveAsset(asset).catch(() => setNotice("Project opened for this session. Browser storage is unavailable, so download a copy before closing."));
       }
-      setComposition(raw.composition);
-      compositionRef.current = raw.composition;
+      const restored = { ...raw.composition, photoIds: photoIdsFor(raw.composition) };
+      setComposition(restored);
+      compositionRef.current = restored;
       dirtyRef.current = false;
       setDirty(false);
       pastRef.current = [];
@@ -579,7 +582,7 @@ export function CollageEditor() {
 
   const resetCollage = () => {
     if (!window.confirm("Reset the collage and remove all placed images? You can undo this.")) return;
-    oneEdit(() => createDefaultComposition());
+    oneEdit((current) => ({ ...createDefaultComposition(), photoIds: photoIdsFor(current) }));
     setSelectedId(compositionRef.current.cells[0]?.id ?? null);
     setPanel("layout");
   };
@@ -598,7 +601,7 @@ export function CollageEditor() {
 
   const restoreRecovery = () => {
     if (!recovery) return;
-    setCurrent(recovery);
+    setCurrent({ ...recovery, photoIds: photoIdsFor(recovery) });
     setSelectedId(recovery.cells[0]?.id ?? null);
     setRecovery(null);
     setPanel("layout");
