@@ -34,23 +34,23 @@ export function ScreenshotControls({ composition, imageSize, showSelectionOutlin
   return (
     <div className="space-y-6 p-4 sm:p-5">
       <SectionHeading
-        title="Screenshot"
-        description="Place and style the main image."
-        action={<Button size="icon-sm" variant="ghost" aria-label={screenshot.assetId ? "Replace screenshot" : "Upload screenshot"} onClick={onUpload}><ImagePlus /></Button>}
+        title="Media"
+        description="Place and style an image or video."
+        action={<Button size="icon-sm" variant="ghost" aria-label={screenshot.assetId ? "Replace media" : "Upload media"} onClick={onUpload}><ImagePlus /></Button>}
       />
       {!screenshot.assetId ? (
         <button type="button" onClick={onUpload} className="flex min-h-36 w-full flex-col items-center justify-center gap-2 rounded-[var(--radius-card)] border border-dashed border-border bg-muted/40 px-4 text-center transition-colors hover:border-primary/50 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
           <span className="flex size-10 items-center justify-center rounded-full bg-background text-primary shadow-[var(--shadow-control)]"><Upload className="size-4" /></span>
-          <span className="text-sm font-medium">Add screenshot</span>
-          <span className="text-xs text-muted-foreground">PNG, JPEG, or WebP · up to 40 MB</span>
+          <span className="text-sm font-medium">Add image or video</span>
+          <span className="text-xs text-muted-foreground">PNG, JPEG, WebP, MP4, or WebM</span>
         </button>
       ) : (
         <>
           <div className="flex items-center justify-between rounded-[var(--radius-control)] bg-muted/50 px-3 py-2.5">
             <div className="min-w-0"><p className="truncate text-xs font-medium">{imageSize ? `${imageSize.width} × ${imageSize.height} px` : "Loading screenshot…"}</p><p className="mt-0.5 text-[11px] text-muted-foreground">Drag on canvas to move or resize</p></div>
-            <Button variant="ghost" size="icon-sm" aria-label="Remove screenshot" onClick={onRemove}><Trash2 /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Remove media" onClick={onRemove}><Trash2 /></Button>
           </div>
-          {lowResolution && <p className="rounded-[var(--radius-control)] bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">This image is being enlarged beyond its pixel size and may look soft when exported.</p>}
+          {lowResolution && <p className="rounded-[var(--radius-control)] bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">This media is being enlarged beyond its pixel size and may look soft when exported.</p>}
           <div className="flex items-center justify-between rounded-[var(--radius-control)] bg-muted/60 px-3 py-2.5">
             <div><Label htmlFor="screenshot-selection-outline" className="text-xs font-medium">Selection outline</Label><p className="mt-0.5 text-[11px] text-muted-foreground">Dashed edge · shared across projects</p></div>
             <Switch id="screenshot-selection-outline" checked={showSelectionOutline} onCheckedChange={onToggleSelectionOutline} />
@@ -136,7 +136,7 @@ export function ScreenshotControls({ composition, imageSize, showSelectionOutlin
               </AccordionContent>
             </AccordionItem>
           </Accordion>
-          <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={onReset}><RotateCcw /> Reset screenshot style</Button>
+          <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={onReset}><RotateCcw /> Reset media style</Button>
         </>
       )}
     </div>

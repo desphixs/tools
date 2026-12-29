@@ -1,3 +1,5 @@
+import type { VideoClip } from "@/features/shared/video-timeline";
+
 export type FramecraftAsset = {
   id: string;
   blob: Blob;
@@ -6,6 +8,7 @@ export type FramecraftAsset = {
   width: number;
   height: number;
   updatedAt: number;
+  timeline?: VideoClip[];
 };
 
 export type CanvasSettings = {
