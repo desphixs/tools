@@ -1,55 +1,60 @@
-# App Store Screenshots: improvement plan
+# Social assets and mockups: implementation plan
 
-## Goal and approach
+## Goal and scope
 
-Make creating a polished App Store gallery feel straightforward: add screenshots, arrange the story, edit the design, review the set, and download it. Improve responsiveness and visual clarity while preserving local-first storage, existing projects, accessible alternatives, and accurate output. This plan extends the existing tool described in `docs/milestone-5.md`; validate its assumptions against the current implementation before changing behavior.
+Make it easy to turn one source image into a consistent social asset pack, review every output, and present selected assets in realistic device mockups. Improve the existing Social Asset Pack and Device Mockups tools together, including a cleaner interface, reliable exports, and an extensible mockup library. Treat app store screenshots and other new placements as catalog additions whose specifications must be verified before release.
 
-The earlier review covered the empty editor and source code, but did not complete an upload-to-export session or measure production performance. Treat performance causes as hypotheses until profiled. Implement in the following coherent slices, verify and commit each slice separately, and keep unrelated changes out of commits.
+The current exporter has four placements and a four-output limit. Device Mockups has two bundled scenes with manually defined screen geometry. It already supports perspective rendering, fit and fill, zoom, pan, keyboard adjustment, project files, and image export. Preserve these capabilities and existing projects while extending them.
 
-## 1. Baseline and first-run experience
+## 1. Establish the baseline and fix screen alignment
 
-- Exercise the existing tool with multiple representative iPhone and iPad screenshots: upload, paste and drop; reorder; edit; undo/redo; replace and remove; save, reload and import a project; preview and export. Record friction, failures, and current timings before making changes. Include large images and a ten-screen set.
-- Make the empty state lead with one prominent upload/drop target and concise format and size guidance. Keep the primary action visible at common desktop and mobile sizes. Offer an optional sample project that can be explored without user files; clearly distinguish sample content from the user's own project and avoid overwriting a draft.
-- Defer secondary settings until needed. Start with a sensible existing output default and explain it briefly; move alternate device sizes, orientation, and technical details into clearly discoverable output settings. Preserve access to all existing supported choices and distinguish required, alternative, and upcoming options accurately.
-- Make loading, local recovery, storage failure, invalid files, limits, and partial upload failures understandable and actionable. Keep the user's work intact when an operation fails.
+- [ ] Exercise both tools end to end with representative images; record existing behavior, mobile and desktop issues, performance, and export results. Preserve user drafts during testing.
+- [ ] Inspect each existing mockup at native resolution using a high-contrast grid, edge lines, and distinct corner markers. Calibrate all four screen corners, screen aspect ratio, and corner radius against the visible display; check for distortion, exposed screen, and bezel overlap.
+- [ ] Extend the template and renderer to support a precise screen mask and optional foreground overlay. Use them for irregular edges, rounded screens, notches, reflections, or foreground objects where required. Retain the existing perspective mapping and provide a compatible path for existing templates and projects.
+- [ ] Check anti-aliasing and seams, transparency, and compositing at both preview and export sizes. Confirm that the same calibrated geometry is used in both.
+- [ ] Add meaningful renderer and geometry tests, plus visual regression fixtures for both bundled scenes. Manually inspect light, dark, transparent, portrait, and landscape images at 1× and 2× export.
 
-**Done when:** a new user can find the upload action immediately, add several images, understand the next step, and recover or open an existing project without losing data. Verify with desktop and mobile first-run walkthroughs and error cases.
+**Done when:** both existing screens fit convincingly at their edges, preview and export agree, and regression coverage catches alignment changes. Fit, fill, zoom, and pan continue to adjust the screenshot without changing template geometry.
 
-## 2. Cleaner editor and visual design
+## 2. Build a scalable mockup library
 
-- Rework the workspace around a large, legible canvas, a nearby screen strip, and a contextual inspector. Establish a clear hierarchy for project actions, current selection, editing controls, and download. Reduce redundant cards, explanatory copy, and competing actions while retaining useful feedback.
-- Use the project's semantic tokens and shared component conventions for colors, typography, spacing, borders, radii, shadows, and focus states. Refine both light and dark themes; avoid decorative effects that distract from the screenshots.
-- Replace the layout dropdown with compact visual previews of the existing presets. Make selection, hover, focus, disabled, saving, and error states consistent. Keep labels concise and distinguish project backup from image download.
-- Design mobile deliberately: prioritize the preview and common actions, use an accessible expandable inspector, provide a safe-area-aware action area, and avoid horizontal page overflow or obscured controls. Preserve usable canvas and touch targets on narrow screens.
-- Keep feature logic and components organized under the screenshot feature; keep routes thin and shared UI genuinely shared. Consult the relevant installed Next.js guides before implementation.
+- [ ] Define a versioned template manifest with stable IDs, device category, orientation, scene dimensions, screen geometry, aspect ratio, optional masks and overlays, thumbnail, descriptive tags, and asset provenance and usage rights. Validate missing assets, invalid geometry, dimensions, and duplicate IDs.
+- [ ] Create an internal authoring and calibration workflow: import scene and assets, set screen corners by pointer and keyboard, zoom and nudge precisely, preview test patterns and real screenshots, and export or save a validated manifest. Include a visual checklist before publishing a template.
+- [ ] Grow the curated library in stages toward roughly 15–20 quality scenes: phones, tablets, laptops, monitors, portrait and landscape screens, front-on and angled views, light and dark settings, and selected multi-device compositions. Add multi-screen support to the model and renderer before offering those scenes.
+- [ ] Produce or acquire scene assets with explicit rights for app distribution and user exports; document provenance and license terms alongside each asset. Compress scenes and thumbnails without visible degradation, and load them on demand.
+- [ ] Add searchable cards and filters for device, orientation, style, and screen count; consider favorites and recent scenes once the catalog warrants them. Provide clear loading, empty, and error states.
+- [ ] In a later slice, let users import a scene, define its screen area, and save a custom template locally. Keep custom templates distinct from the curated catalog and make their portability and limitations clear.
 
-**Done when:** the interface is coherent in light and dark modes at desktop, tablet, and mobile widths, with the canvas and next action easy to find. Review actual rendered states, including empty, populated, selected, busy, error, and long-content states.
+**Done when:** a new template can be added and verified without editing rendering logic, curated scenes have documented rights, and the library is easy to browse.
 
-## 3. Editing and gallery workflow
+## 3. Expand social packs and connect the workflow
 
-- Make the scope of every relevant control explicit: **All screens** for gallery defaults and **This screen** for overrides. Show when a value is overridden and provide an unambiguous reset to the shared value. Keep existing project data and override semantics compatible.
-- Selecting an element on the canvas should reveal its most useful controls; provide a discoverable selection list for overlapping or hard-to-select objects. Keep direct manipulation, precise numeric position/scale/rotation controls, keyboard movement, and a non-drag pointer alternative. Clearly label reset and apply-to-all actions and make bulk changes undoable.
-- Keep a screen strip close to the canvas with identifiable thumbnails, clear selected state, add/replace/remove actions, and intuitive ordering. Preserve keyboard and button alternatives to drag, with announcements after changes.
-- Add a gallery overview showing the ordered set together, with selection and navigation back to editing. Retain a focused presentation view where useful. Make crop/fit choices and warnings visible in context; prevent accidental distortion or silent loss of content.
-- Check undo grouping for typing, sliders, gestures, reordering, and bulk edits so a single intentional action can be reversed predictably. Preserve selection and useful context after edits.
+- [ ] Audit existing placement sizes, formats, and platform behavior against current official sources. Add useful social and app store placements incrementally, recording source links and verification dates. Avoid implying that a generic safe inset is an official platform safe area.
+- [ ] Replace the fixed four-output assumption throughout selection, validation, preview, persistence, project import, ZIP creation, and export. Set practical per-image, total-pixel, memory, and archive limits based on measured browser performance; explain limits in the UI.
+- [ ] Improve the whole-pack view so users can compare selected outputs, see crop loss, upscaling and text-fit warnings, and open each variant for direct focal-point and per-placement adjustments. Add platform-specific safe-area overlays only where verified, clearly labeled and preview-only.
+- [ ] Add a “Send to mockup” action for a selected rendered asset. Transfer the image and useful source context through a typed, local boundary; let users return to their pack without losing edits. Define behavior for large images, unavailable storage, and stale transferred assets.
+- [ ] Support selecting multiple mockup scenes and exporting a batch ZIP. Show each scene's crop and allow adjustments before export; report per-item progress and failures, with retry or partial-download options.
+- [ ] Add reusable local brand presets for logo, colors, font, and preferred placements, with a clear way to edit, reset, and carry them in portable project files. Version project data and provide migrations or explicit compatibility errors for older files.
 
-**Done when:** users can tell which screens a change affects, edit each supported element, reorder without dragging, review the entire story, and undo meaningful actions. Test existing projects as well as new sets.
+**Done when:** a user can create and review a larger pack, move an output to a mockup, and export a reviewed set without re-uploading or losing work.
 
-## 4. Responsiveness and reliability
+## 4. Cleaner, more intuitive interface
 
-- Profile a production build on representative desktop and mobile hardware with one and ten screens, large source images, typing, crop sliders, canvas dragging, resizing, rotation, switching screens, and export. Record input latency, frame behavior, memory, and export time; separate startup and development-server effects from editor performance.
-- Investigate the current full-output-resolution canvas redraw on project updates as a potential bottleneck. Render the interactive preview at an appropriate display resolution while preserving the renderer's geometry, aspect ratio, diagnostics, and visual agreement with full-resolution export. Keep export at exact target dimensions.
-- Coalesce pointer updates to animation frames and avoid unnecessary React updates, canvas resets, image decoding, and redraws. Cache safely and release image resources when no longer needed. Consider off-main-thread work only if profiling shows it is warranted and browser support/fallbacks are addressed.
-- Keep interactions responsive during import and export; show meaningful progress and errors, and avoid blocking or losing edits. Verify local storage recovery and session-only fallback, including quota failures and reloads.
-- Reprofile against the baseline and document results and remaining limitations. Check preview/export parity for all layouts, orientations, crop modes, transforms, text, and backgrounds.
+- [ ] Review both tools as a single journey. Establish a consistent hierarchy: source and placement selection, large preview, essential editing controls, then export. Group advanced controls progressively and reduce redundant explanatory text.
+- [ ] Refine spacing, typography, card density, labels, visual states, and alignment using the project's shared semantic tokens and components. Support light and dark themes and avoid decorative effects that distract from the work.
+- [ ] Make current selection, crop mode, unsaved changes, loading, errors, and completed exports immediately clear. Use concise labels and actionable error messages.
+- [ ] Design desktop and mobile layouts deliberately: preserve a useful preview, keep common actions reachable, and make dialogs and panels usable at small widths. Provide keyboard and non-dragging pointer alternatives for every drag interaction, visible focus, accessible names, and sufficient contrast.
+- [ ] Add realistic template-specific reflections or lighting only after geometry is accurate; make the effect optional or adjustable and ensure it does not obscure the artwork.
+- [ ] Test the complete flow with keyboard, touch, and pointer, and review real content at common viewport sizes. Refine from findings rather than adding controls by default.
 
-**Done when:** measured interaction performance improves on the same test cases, no obvious drag or typing stalls remain in those cases, and exact-size exports and project recovery remain correct. Do not claim a universal performance target without measurement.
+**Done when:** users can understand the next action, review their work, and export on desktop or mobile without relying on drag gestures.
 
-## 5. Export, accessibility, and final validation
+## 5. Export quality, reliability, and delivery
 
-- Keep a clear download action available once screens exist. Label single-screen and set downloads explicitly. Before export, provide a concise per-screen readiness check for text overflow, crop, low resolution, output size, and other existing diagnostics, with a way to select and fix each affected screen. Distinguish warnings from blockers and avoid promising App Store approval.
-- Preserve opaque PNG/JPEG output, exact catalog dimensions, stable ordering and filenames, ZIP contents, and portable project backup. Recheck Apple's current published specifications before changing catalog guidance; record the source and date. Do not silently change a user's chosen target.
-- Audit keyboard and screen-reader use end to end: logical focus order, visible focus, labeled controls, tab semantics, selection and status announcements, and presentation dialog focus management and return. Test pointer-only and touch operation without requiring dragging. Reconcile the safe-area guide's displayed description with its actual horizontal and vertical insets, and state that it is a guide rather than an export or approval guarantee.
-- Run appropriate lint, type checks, and meaningful regression checks. Walk through empty and populated states, all layouts and output orientations, iPhone/iPad, light/dark, desktop/mobile, import/export, storage failures, undo/redo, and large sets. Inspect downloaded image dimensions, opacity, order, content, and preview parity. Record manual coverage, measured performance, known limitations, and any follow-up issues.
+- [ ] Show output count, dimensions, format, and progress before or during export. Add a mockup source-resolution warning and preserve existing social-pack upscaling and crop warnings. Explain transparency and quality choices where relevant.
+- [ ] Keep previews responsive as packs and mockups grow: measure rendering and memory use, avoid unnecessary full-resolution rerenders, and consider worker-based rendering if measurements justify it. Handle cancellation, failed assets, storage limits, and recoverable partial failures without losing edits.
+- [ ] Verify downloaded files, filenames, folder structure, dimensions, image quality, and ZIP contents. Test recovery, project round trips, migrations, and browser-storage failure states; ensure downloaded projects remain a practical backup.
+- [ ] Deliver in coherent commits: alignment and tests; template authoring and library; catalog and workflow; interface refinement; batch export and final reliability checks. Update documentation and asset rights with each relevant slice.
+- [ ] Before release, run appropriate automated checks and end-to-end manual tests across supported browsers, screen sizes, themes, and input methods. Inspect representative exports at full resolution and record any remaining limitations.
 
-**Done when:** the complete journey works from first upload through a verified download and project restore, accessibility alternatives are usable, and results and limitations are documented. Commit this final verified slice separately.
+**Done when:** exports match reviewed previews, failure states preserve work and explain recovery, and the expanded workflow has been verified end to end.
