@@ -46,7 +46,7 @@ export async function exportMockupVideo(options: {
 }): Promise<Blob> {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function" || typeof HTMLCanvasElement.prototype.captureStream !== "function") throw new Error("Video export is not supported in this browser. Try a current desktop browser.");
   if (hasTransparentBackground(options.template, options.composition)) throw new Error("Video export does not preserve transparency. Choose a solid or gradient background.");
-  if (!Number.isFinite(options.start) || !Number.isFinite(options.end) || options.start < 0 || options.end - options.start < 0.2 || options.end - options.start > MAX_CLIP_SECONDS + 0.001) throw new Error("Choose a clip between 0.2 and 30 seconds.");
+  if (!Number.isFinite(options.start) || !Number.isFinite(options.end) || options.start < 0 || options.end - options.start < 0.199 || options.end - options.start > MAX_CLIP_SECONDS + 0.001) throw new Error("Choose a clip between 0.2 and 30 seconds.");
   const mimeType = recorderMime(options.container, options.includeAudio);
   if (!mimeType) throw new Error("This browser cannot encode the selected video format and audio combination.");
   const Context = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
