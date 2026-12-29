@@ -614,7 +614,7 @@ export function GifMakerEditor() {
                         preload="metadata"
                         aria-label="Video source preview"
                         className="h-full w-full"
-                        style={{ objectFit: sourceFit }}
+                        style={{ objectFit: sourceFit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }}
                       />
                     ) : mode === "images" && shownImage ? (
                       <Image
@@ -624,7 +624,7 @@ export function GifMakerEditor() {
                         height={shownImage.height}
                         unoptimized
                         className="h-full w-full"
-                        style={{ objectFit: sourceFit }}
+                        style={{ objectFit: sourceFit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }}
                       />
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">

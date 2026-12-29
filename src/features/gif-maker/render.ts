@@ -39,10 +39,10 @@ export function drawMediaFrame(
     const sourceRatio = sourceWidth / sourceHeight;
     if (sourceRatio > targetRatio) {
       cropWidth = sourceHeight * targetRatio;
-      cropX = (sourceWidth - cropWidth) / 2;
+      cropX = (sourceWidth - cropWidth) * Math.max(0, Math.min(1, settings.cropX));
     } else {
       cropHeight = sourceWidth / targetRatio;
-      cropY = (sourceHeight - cropHeight) / 2;
+      cropY = (sourceHeight - cropHeight) * Math.max(0, Math.min(1, settings.cropY));
     }
     context.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, width, height);
   } else {

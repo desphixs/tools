@@ -5,6 +5,8 @@ export type GifFit = "cover" | "contain";
 export type GifSettings = {
   aspect: GifAspect;
   fit: GifFit;
+  cropX: number;
+  cropY: number;
   outputSize: 320 | 480 | 640;
   loop: boolean;
   fps: number;
@@ -16,6 +18,8 @@ export type Dimensions = { width: number; height: number };
 export const DEFAULT_GIF_SETTINGS: GifSettings = {
   aspect: "original",
   fit: "cover",
+  cropX: 0.5,
+  cropY: 0.5,
   outputSize: 320,
   loop: true,
   fps: 12,
