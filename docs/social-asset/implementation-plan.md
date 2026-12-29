@@ -63,6 +63,12 @@ Specifications reviewed on 2026-12-29: [Pinterest standard image ads](https://he
 
 ## 5. Export quality, reliability, and delivery
 
+**Implementation status:** social exports show progress, allow cancellation between rendering or ZIP steps, and retain completed images for a partial ZIP. ZIP creation processes checksums in chunks and avoids constructing an additional full archive buffer. Mockup export and batch crop panels estimate source upscaling; batch export shows count, size and format, and supports cancellation and completed downloads. Cancellation cannot interrupt a canvas render already in progress. Limits remain provisional until measured on representative devices.
+
+**Quick checks, 2026-12-29:** `npm run mockups:validate` passed for 16 template versions. The browser regression page passed its checks for the two original scenes, output scales, masks, and foreground compositing. `npm run typecheck` failed on missing route exports in generated `.next/types/validator.ts`. Repository-wide lint was stopped because it was processing generated Cloudflare output; feature-scoped lint reported 27 errors and 10 warnings across the existing mockup and social feature trees. No build was run.
+
+At the user's request, stop after the quick checks. Still required: resolve or isolate the generated route type errors and lint findings; verify ZIPs, cancellation, imports, presets, transfers, storage failures, draft recovery, performance and memory; review representative exports and screen geometry at native size; and review desktop/mobile, themes, keyboard and touch. Template-specific reflections remain conditional on that geometry review. The browser regression checks are not a substitute for visual alignment review.
+
 - [ ] Show output count, dimensions, format, and progress before or during export. Add a mockup source-resolution warning and preserve existing social-pack upscaling and crop warnings. Explain transparency and quality choices where relevant.
 - [ ] Keep previews responsive as packs and mockups grow: measure rendering and memory use, avoid unnecessary full-resolution rerenders, and consider worker-based rendering if measurements justify it. Handle cancellation, failed assets, storage limits, and recoverable partial failures without losing edits.
 - [ ] Verify downloaded files, filenames, folder structure, dimensions, image quality, and ZIP contents. Test recovery, project round trips, migrations, and browser-storage failure states; ensure downloaded projects remain a practical backup.
