@@ -124,6 +124,7 @@ export function AppStoreScreenshotsEditor() {
   const inspectorRef = useRef<HTMLElement>(null);
   const draggedId = useRef<string | null>(null);
   const transformStartProject = useRef<GalleryProject | null>(null);
+  const editGroup = useRef<{ input: HTMLInputElement; started: boolean } | null>(null);
   const assetUrls = useRef(new Set<string>());
   const unsavedAssets = useRef(new Set<string>());
   const sampleActive = useRef(false);
@@ -155,7 +156,11 @@ export function AppStoreScreenshotsEditor() {
     const current = projectRef.current;
     const updated = typeof next === "function" ? next(current) : next;
     const complete = { ...updated, updatedAt: Date.now() };
-    undoStack.current = [...undoStack.current.slice(-49), current];
+    const group = editGroup.current;
+    if (!group || document.activeElement !== group.input || !group.started) {
+      undoStack.current = [...undoStack.current.slice(-49), current];
+      if (group && document.activeElement === group.input) group.started = true;
+    }
     redoStack.current = [];
     projectRef.current = complete; setProject(complete); setError(null);
     pruneUndoAssets();
@@ -237,14 +242,22 @@ export function AppStoreScreenshotsEditor() {
   const output = activeSpec ? getSpecDimensions(activeSpec, project.orientation) : { width: 1179, height: 2556 };
   const totalBytes = useMemo(() => project.screens.reduce((sum, screen) => sum + screen.bytes, 0) + (project.style.backgroundAssetId ? assets[project.style.backgroundAssetId]?.bytes ?? 0 : 0), [project.screens, project.style.backgroundAssetId, assets]);
   const undo = () => {
+    editGroup.current = null;
     const previous = undoStack.current.pop(); if (!previous) return;
     redoStack.current = [...redoStack.current, projectRef.current];
+    const restoredScreen = previous.screens.find((screen) => !projectRef.current.screens.some((item) => item.id === screen.id));
+    if (restoredScreen) setSelectedId(restoredScreen.id);
+    else if (!previous.screens.some((screen) => screen.id === selectedId)) { setSelectedId(previous.screens[0]?.id ?? null); setSelectedElement(null); setTab("design"); }
     const restored = { ...previous, updatedAt: Date.now() }; projectRef.current = restored; setProject(restored); setError(null);
     pruneUndoAssets();
   };
   const redo = () => {
+    editGroup.current = null;
     const next = redoStack.current.pop(); if (!next) return;
     undoStack.current = [...undoStack.current, projectRef.current];
+    const restoredScreen = next.screens.find((screen) => !projectRef.current.screens.some((item) => item.id === screen.id));
+    if (restoredScreen) setSelectedId(restoredScreen.id);
+    else if (!next.screens.some((screen) => screen.id === selectedId)) { setSelectedId(next.screens[0]?.id ?? null); setSelectedElement(null); setTab("design"); }
     const restored = { ...next, updatedAt: Date.now() }; projectRef.current = restored; setProject(restored); setError(null);
     pruneUndoAssets();
   };
@@ -356,7 +369,7 @@ export function AppStoreScreenshotsEditor() {
     changeScreen({ overrides });
   };
 
-  const selectScreen = (id: string) => { setSelectedId(id); setSelectedElement(null); if (tab === "object") setTab("design"); };
+  const selectScreen = (id: string) => { editGroup.current = null; setSelectedId(id); setSelectedElement(null); if (tab === "object") setTab("design"); };
   const selectElement = (element: GalleryElement) => { setSelectedElement(element); setTab("object"); setInspectorOpen(true); };
   const showInspector = () => {
     setInspectorOpen(true);
@@ -368,7 +381,7 @@ export function AppStoreScreenshotsEditor() {
       window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>(`[data-object-text="${element}"]`)?.focus());
     }
   };
-  const startElementTransform = () => { transformStartProject.current = projectRef.current; };
+  const startElementTransform = () => { editGroup.current = null; transformStartProject.current = projectRef.current; };
   const previewElementTransform = (element: GalleryElement, transform: ElementTransform) => {
     if (!selectedId) return;
     const current = projectRef.current;
@@ -640,7 +653,12 @@ export function AppStoreScreenshotsEditor() {
   };
 
   return (
-    <div className="min-h-dvh bg-background" onDrop={onDrop} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onPaste={onPaste}>
+    <div className="min-h-dvh bg-background" onDrop={onDrop} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onPaste={onPaste}
+      onFocusCapture={(event) => { const target = event.target; if (target instanceof HTMLInputElement && (target.type === "text" || target.type === "range")) editGroup.current = { input: target, started: false }; }}
+      onBlurCapture={(event) => { if (editGroup.current?.input === event.target) editGroup.current = null; }}
+      onPointerDownCapture={(event) => { const target = event.target; if (target instanceof HTMLInputElement && target.type === "range") editGroup.current = { input: target, started: false }; }}
+      onPointerUpCapture={(event) => { if (event.target instanceof HTMLInputElement && event.target.type === "range") editGroup.current = null; }}
+      onPointerCancelCapture={() => { editGroup.current = null; }}>
       <input ref={backgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose a background image" className="sr-only" onChange={(event) => void addBackgroundFile(event.currentTarget.files?.[0])} />
       <input ref={projectInputRef} type="file" accept=".appshots,application/json" aria-label="Open an App Store Screenshots project" className="sr-only" onChange={(event) => void importProject(event.currentTarget.files?.[0])} />
       <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose one or more app screenshots" multiple className="sr-only" onChange={handleFileChange} />
