@@ -258,7 +258,7 @@ export function AppStoreScreenshotsEditor() {
     if (!previous.screens.length) setOverviewOpen(false);
     redoStack.current = [...redoStack.current, projectRef.current];
     const restoredScreen = previous.screens.find((screen) => !projectRef.current.screens.some((item) => item.id === screen.id));
-    if (restoredScreen) setSelectedId(restoredScreen.id);
+    if (restoredScreen) { setSelectedId(restoredScreen.id); if (restoredScreen.id !== selectedId) { setSelectedElement(null); setTab("design"); } }
     else if (!previous.screens.some((screen) => screen.id === selectedId)) { setSelectedId(previous.screens[0]?.id ?? null); setSelectedElement(null); setTab("design"); }
     const restored = { ...previous, updatedAt: Date.now() }; projectRef.current = restored; setProject(restored); setError(null);
     pruneUndoAssets();
@@ -269,7 +269,7 @@ export function AppStoreScreenshotsEditor() {
     if (!next.screens.length) setOverviewOpen(false);
     undoStack.current = [...undoStack.current, projectRef.current];
     const restoredScreen = next.screens.find((screen) => !projectRef.current.screens.some((item) => item.id === screen.id));
-    if (restoredScreen) setSelectedId(restoredScreen.id);
+    if (restoredScreen) { setSelectedId(restoredScreen.id); if (restoredScreen.id !== selectedId) { setSelectedElement(null); setTab("design"); } }
     else if (!next.screens.some((screen) => screen.id === selectedId)) { setSelectedId(next.screens[0]?.id ?? null); setSelectedElement(null); setTab("design"); }
     const restored = { ...next, updatedAt: Date.now() }; projectRef.current = restored; setProject(restored); setError(null);
     pruneUndoAssets();
@@ -368,6 +368,7 @@ export function AppStoreScreenshotsEditor() {
     if (from < 0 || from === to) return;
     const screens = [...projectRef.current.screens]; const [item] = screens.splice(from, 1); screens.splice(to, 0, item);
     commit({ ...projectRef.current, screens }); setSelectedId(id);
+    if (id !== selectedId) { setSelectedElement(null); setRenderedElements([]); if (tab === "object") setTab("design"); }
     setNotice(`Moved screen to position ${to + 1} of ${screens.length}.`);
   };
 
@@ -439,7 +440,7 @@ export function AppStoreScreenshotsEditor() {
       ...current,
       screens: current.screens.map((screen) => ({ ...screen, elementTransforms: { ...screen.elementTransforms, [selectedElement]: transform } })),
     }));
-    setNotice(`${selectedElement === "device" ? "Device frame" : selectedElement === "headline" ? "Headline" : selectedElement === "subtitle" ? "Subtitle" : "Screenshot image"} position copied to every screen.`);
+    setNotice(`${selectedElement === "device" ? "Device frame" : selectedElement === "headline" ? "Headline" : selectedElement === "subtitle" ? "Subtitle" : "Screenshot image"} position, size, and rotation applied to every screen. Use Undo to revert.`);
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -676,7 +677,7 @@ export function AppStoreScreenshotsEditor() {
       onFocusCapture={(event) => { const target = event.target; if (target instanceof HTMLInputElement && (target.type === "text" || target.type === "range")) editGroup.current = { input: target, started: false }; }}
       onBlurCapture={(event) => { if (editGroup.current?.input === event.target) editGroup.current = null; }}
       onPointerDownCapture={(event) => { const target = event.target; if (target instanceof HTMLInputElement && target.type === "range") editGroup.current = { input: target, started: false }; }}
-      onPointerUpCapture={(event) => { if (event.target instanceof HTMLInputElement && event.target.type === "range") editGroup.current = null; }}
+      onPointerUpCapture={(event) => { if (event.target instanceof HTMLInputElement && event.target.type === "range") { const group = editGroup.current; window.setTimeout(() => { if (editGroup.current === group) editGroup.current = null; }, 0); } }}
       onPointerCancelCapture={() => { editGroup.current = null; }}>
       <input ref={backgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label="Choose a background image" className="sr-only" onChange={(event) => void addBackgroundFile(event.currentTarget.files?.[0])} />
       <input ref={projectInputRef} type="file" accept=".appshots,application/json" aria-label="Open an App Store Screenshots project" className="sr-only" onChange={(event) => void importProject(event.currentTarget.files?.[0])} />
