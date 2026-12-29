@@ -56,6 +56,7 @@ import type React from "react";
 import { createFrameCanvas, drawMediaFrame } from "./render";
 import { createGifEncoderSession, type GifEncoderSession } from "./encoder";
 import { loadExportVideo, loadImage, readVideoMetadata, seekVideoFrame } from "./media";
+import { VideoClipEditor } from "./video-clip-editor";
 
 type VideoSource = {
   file: File;
@@ -178,6 +179,7 @@ export function GifMakerEditor() {
   const [selectedFrame, setSelectedFrame] = useState(0);
   const [clipStart, setClipStart] = useState(0);
   const [clipEnd, setClipEnd] = useState(0);
+  const [previewTime, setPreviewTime] = useState(0);
   const [settings, setSettings] = useState<GifSettings>(DEFAULT_GIF_SETTINGS);
   const [generated, setGenerated] = useState<GeneratedGif | null>(null);
   const [busy, setBusy] = useState(false);
@@ -407,11 +409,12 @@ export function GifMakerEditor() {
     if (!video || !Number.isFinite(value)) return;
     const maxStart = Math.max(0, video.duration - 0.05);
     const nextStart = Math.max(0, Math.min(maxStart, value));
-    const nextEnd = Math.max(nextStart + 0.05, Math.min(video.duration, nextStart + MAX_VIDEO_CLIP_SECONDS, Math.max(clipEnd, nextStart + 0.05)));
+    const desiredEnd = nextStart >= clipEnd ? nextStart + Math.max(0.05, clipEnd - clipStart) : clipEnd;
+    const nextEnd = Math.min(video.duration, nextStart + MAX_VIDEO_CLIP_SECONDS, Math.max(desiredEnd, nextStart + 0.05));
     setClipStart(nextStart);
     setClipEnd(nextEnd);
     clearGenerated();
-  }, [clearGenerated, clipEnd, video]);
+  }, [clearGenerated, clipEnd, clipStart, video]);
 
   const setEndTime = useCallback((value: number) => {
     if (!video || !Number.isFinite(value)) return;
@@ -603,20 +606,9 @@ export function GifMakerEditor() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
+                {mode === "video" && video ? <VideoClipEditor key={video.url} url={video.url} duration={video.duration} start={clipStart} end={clipEnd} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} onStartChange={setStartTime} onEndChange={setEndTime} onTimeChange={setPreviewTime} /> : <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
                   <div className="mx-auto flex max-w-3xl items-center justify-center overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
-                    {mode === "video" && video ? (
-                      <video
-                        key={video.url}
-                        src={video.url}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        aria-label="Video source preview"
-                        className="h-full w-full"
-                        style={{ objectFit: sourceFit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }}
-                      />
-                    ) : mode === "images" && shownImage ? (
+                    {mode === "images" && shownImage ? (
                       <Image
                         src={shownImage.url}
                         alt={`Frame ${selectedFrame + 1} preview`}
@@ -639,7 +631,7 @@ export function GifMakerEditor() {
                       </div>
                     )}
                   </div>
-                </div>
+                </div>}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -727,15 +719,6 @@ export function GifMakerEditor() {
                           </div>
                         </div>
                         <div className="space-y-3 rounded-[var(--radius-control)] border border-border p-3">
-                          <div className="flex items-center justify-between"><p className="text-sm font-medium">Clip range</p><span className="text-xs text-muted-foreground">Up to {MAX_VIDEO_CLIP_SECONDS}s</span></div>
-                          <Field label="Start time" hint={formatTime(clipStart)}>
-                            <Input aria-label="Clip start time in seconds" type="number" min={0} max={Math.max(0, Math.min(video.duration, clipEnd - 0.05))} step={0.1} value={clipStart.toFixed(1)} onChange={(event) => setStartTime(Number(event.target.value))} disabled={busy} />
-                          </Field>
-                          <input aria-label="Clip start time" type="range" min={0} max={Math.max(0, Math.min(video.duration, clipEnd - 0.05))} step={0.1} value={Math.min(clipStart, Math.max(0, Math.min(video.duration, clipEnd - 0.05)))} onChange={(event) => setStartTime(Number(event.target.value))} className={rangeClassName} disabled={busy || video.duration <= 0.05} />
-                          <Field label="End time" hint={formatTime(clipEnd)}>
-                            <Input aria-label="Clip end time in seconds" type="number" min={Math.min(video.duration, clipStart + 0.05)} max={Math.min(video.duration, clipStart + MAX_VIDEO_CLIP_SECONDS)} step={0.1} value={clipEnd.toFixed(1)} onChange={(event) => setEndTime(Number(event.target.value))} disabled={busy} />
-                          </Field>
-                          <input aria-label="Clip end time" type="range" min={Math.min(video.duration, clipStart + 0.05)} max={Math.min(video.duration, clipStart + MAX_VIDEO_CLIP_SECONDS)} step={0.1} value={Math.max(Math.min(video.duration, clipStart + 0.05), Math.min(clipEnd, video.duration, clipStart + MAX_VIDEO_CLIP_SECONDS))} onChange={(event) => setEndTime(Number(event.target.value))} className={rangeClassName} disabled={busy || video.duration <= 0.05} />
                           <Field label="Frame rate" hint={`${settings.fps} fps`}>
                             <input aria-label="Frame rate" type="range" min={MIN_VIDEO_FPS} max={MAX_VIDEO_FPS} step={1} value={settings.fps} onChange={(event) => updateSettings({ fps: Number(event.target.value) })} className={rangeClassName} disabled={busy} />
                           </Field>
