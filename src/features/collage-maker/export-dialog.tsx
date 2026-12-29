@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable @next/next/no-img-element -- The preview is a locally encoded blob URL. */
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -40,10 +41,6 @@ export function ExportDialog({ composition, resolveImages, onClose, onDownload, 
   useEffect(() => {
     let cancelled = false;
     const urls: string[] = [];
-    setPreview("");
-    setEncoded(null);
-    setEstimate(null);
-    setError(null);
     const timer = window.setTimeout(() => {
       encodeQueueRef.current = encodeQueueRef.current.catch(() => undefined).then(async () => {
         try {
@@ -97,7 +94,7 @@ export function ExportDialog({ composition, resolveImages, onClose, onDownload, 
     <div className="flex min-h-36 max-h-[35dvh] items-center justify-center overflow-hidden rounded-[var(--radius-control)] border border-border bg-workspace p-2">{preview ? <img src={preview} alt="Preview of the exported collage" className="max-h-[32dvh] max-w-full object-contain" /> : <span className="text-xs text-muted-foreground">Preparing preview...</span>}</div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>{composition.canvas.width} × {composition.canvas.height} pixels</span><Button size="sm" variant="ghost" onClick={onChangeSize}>Change size</Button></div>
     {empty > 0 && <p role="status" className="rounded-[var(--radius-control)] bg-muted p-3 text-xs">{empty} empty {empty === 1 ? "cell" : "cells"} will show the background. You can export or return to editing.</p>}
-    <div className="grid grid-cols-2 gap-3"><label className="space-y-1 text-xs font-medium">Format<select value={format} onChange={(event) => { setEncoded(null); setFormat(event.target.value as Format); }} className="h-10 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm"><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>{format === "jpeg" && <label className="space-y-1 text-xs font-medium">JPEG quality: {quality}%<input type="range" min={30} max={100} value={quality} onChange={(event) => { setEncoded(null); setQuality(Number(event.target.value)); }} className="h-10 w-full accent-primary" /></label>}</div>
+    <div className="grid grid-cols-2 gap-3"><label className="space-y-1 text-xs font-medium">Format<select value={format} onChange={(event) => { setEncoded(null); setPreview(""); setEstimate(null); setError(null); setFormat(event.target.value as Format); }} className="h-10 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm"><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>{format === "jpeg" && <label className="space-y-1 text-xs font-medium">JPEG quality: {quality}%<input type="range" min={30} max={100} value={quality} onChange={(event) => { setEncoded(null); setPreview(""); setEstimate(null); setError(null); setQuality(Number(event.target.value)); }} className="h-10 w-full accent-primary" /></label>}</div>
     {format === "jpeg" && <p className="text-xs text-muted-foreground">JPEG replaces transparent areas with white. Choose PNG to keep transparency.</p>}
     <p role="status" className="text-xs text-muted-foreground">{error ? error : encoded ? `File size: ${fileSize(encoded.size)}` : estimate !== null ? `Rough estimate: ${fileSize(estimate)}; encoding the final image...` : "Estimating file size..."}</p>
     <DialogFooter><Button variant="outline" onClick={onClose}>Return to editing</Button><Button disabled={!encoded || Boolean(error)} onClick={download}>Download {format.toUpperCase()}</Button></DialogFooter>

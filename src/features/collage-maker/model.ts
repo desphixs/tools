@@ -74,7 +74,7 @@ export const MAX_PHOTOS = 100;
 export const MAX_SOURCE_DIMENSION = 16_000;
 export const MAX_SOURCE_PIXELS = 32_000_000;
 
-export function createCell(index: number, x: number, y: number, width: number, height: number, id = crypto.randomUUID()): CollageCell {
+export function createCell(index: number, x: number, y: number, width: number, height: number, id: string = crypto.randomUUID()): CollageCell {
   return {
     id, assetId: null, x, y, width, height, rotation: 0,
     shape: "rounded", cornerRadius: Math.min(24, Math.max(0, Math.min(width, height) * 0.08)),

@@ -1,6 +1,7 @@
 "use client";
+/* eslint-disable @next/next/no-img-element -- Thumbnails use local user-provided blob URLs. */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { photoIdsFor, type CollageAsset, type CollageComposition } from "./model";
 
@@ -22,14 +23,14 @@ type LibraryProps = {
 };
 
 function Thumbnail({ asset }: { asset?: CollageAsset }) {
-  const [url, setUrl] = useState("");
+  const imageRef = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    if (!asset) return;
+    if (!asset || !imageRef.current) return;
     const objectUrl = URL.createObjectURL(asset.blob);
-    setUrl(objectUrl);
+    imageRef.current.src = objectUrl;
     return () => URL.revokeObjectURL(objectUrl);
   }, [asset]);
-  return url ? <img src={url} alt="" className="size-12 shrink-0 rounded-[var(--radius-control)] object-cover" /> : <span aria-hidden="true" className="size-12 shrink-0 rounded-[var(--radius-control)] bg-muted" />;
+  return asset ? <img ref={imageRef} alt="" className="size-12 shrink-0 rounded-[var(--radius-control)] object-cover" /> : <span aria-hidden="true" className="size-12 shrink-0 rounded-[var(--radius-control)] bg-muted" />;
 }
 
 export function PhotoTray({ composition, assets, selectedId, onAdd, onPlace, onDelete, onReorder }: LibraryProps) {

@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_CELLS, MAX_PHOTOS, MAX_PROJECT_BYTES, MAX_SOURCE_DIMENSION,
   MAX_SOURCE_PIXELS, MAX_UPLOAD_BYTES, createDefaultComposition,
-  photoIdsFor, projectAssetIds, validateComposition, validateProject,
+  photoIdsFor, projectAssetIds, validateProject,
   type CollageAsset, type CollageCell, type CollageComposition, type CollageProjectFile,
 } from "./model";
 import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob, type RecoveryDraft } from "./storage";
@@ -174,7 +174,7 @@ export function CollageEditor() {
     if (!cleanupAvailable) throw new Error("Local storage is blocked. Reload the editor or download a project file.");
     return navigator.locks.request("collage-maker-startup", async () => {
       const locks = await navigator.locks.query();
-      if ((locks.held ?? []).some((lock) => lock.name.startsWith("collage-maker-session:") && lock.name !== sessionLockNameRef.current)) throw new Error("Close other Collage Maker tabs to save or change the local draft. Download a project file to keep your work.");
+      if ((locks.held ?? []).some((lock) => lock.name?.startsWith("collage-maker-session:") && lock.name !== sessionLockNameRef.current)) throw new Error("Close other Collage Maker tabs to save or change the local draft. Download a project file to keep your work.");
       return operation();
     });
   }, [cleanupAvailable]);
@@ -254,7 +254,7 @@ export function CollageEditor() {
           }).catch(failed);
         });
       }).catch(() => { if (active) { setCleanupAvailable(false); setSessionReady(true); } });
-    } else setSessionReady(true);
+    } else queueMicrotask(() => { if (active) setSessionReady(true); });
     return () => { active = false; release?.(); };
   }, []);
 
@@ -280,8 +280,8 @@ export function CollageEditor() {
     if (!storageReady || recovery || recoveryBlocked) return;
     const snapshot = composition;
     const revision = revisionRef.current;
-    setLocalSaveStatus("saving");
     const timer = window.setTimeout(() => {
+      setLocalSaveStatus("saving");
       saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
         if (revision !== revisionRef.current || recoveryRef.current || recoveryBlockedRef.current) return;
         try {
@@ -457,7 +457,7 @@ export function CollageEditor() {
     volatileAssetsRef.current.set(asset.id, asset);
     try { await collageStorage.saveAsset(asset); } catch { setNotice("Image is available for this session, but browser storage is unavailable. Download the collage project to keep it."); }
     return asset;
-  }, []);
+  }, [setNotice]);
 
   const addImages = useCallback(async (files: FileList | File[], target?: { id: string; assetId: string | null }, preferredEmptyId?: string) => {
     const incoming = Array.from(files);
@@ -916,7 +916,7 @@ export function CollageEditor() {
       await saveQueueRef.current;
       await navigator.locks.request("collage-maker-startup", async () => {
         const locks = await navigator.locks.query();
-        if ((locks.held ?? []).some((lock) => lock.name.startsWith("collage-maker-session:") && lock.name !== sessionLockNameRef.current)) throw new Error("Close other Collage Maker tabs before cleaning local images.");
+        if ((locks.held ?? []).some((lock) => lock.name?.startsWith("collage-maker-session:") && lock.name !== sessionLockNameRef.current)) throw new Error("Close other Collage Maker tabs before cleaning local images.");
         const keep = new Set(projectAssetIds(compositionRef.current));
         for (const entry of [...pastRef.current, ...futureRef.current]) projectAssetIds(entry.composition).forEach((id) => keep.add(id));
         if (recoveryRef.current) projectAssetIds(recoveryRef.current.composition).forEach((id) => keep.add(id));
