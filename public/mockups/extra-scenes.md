@@ -11,5 +11,8 @@ The seven scenes below were generated for this application with OpenAI ImageGen 
 | `dark-landscape-phone-01` | Landscape phone on a dark table, blank screen. |
 | `home-monitor-01` | Monitor in a neutral home office, blank screen. |
 | `bright-phone-01` | Upright phone on a bright desk, blank screen. |
+| `laptop-monitor-01` | Laptop and monitor side by side in an office, both with blank screens. |
 
 Geometry is maintained in `src/features/device-mockups/extra-scenes.ts`. The coordinates are initial authoring values; the full-size calibration and export review are deferred to the final verification phase.
+
+The two-screen scene repeats the same screenshot and crop on both screens. The primary monitor controls the crop; independent screen content is not yet supported.

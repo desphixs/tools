@@ -23,3 +23,14 @@ export const extraScenes: MockupTemplate[] = specs.map(({ id, name, category, or
   screenCorners: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }],
   screenAspectRatio: aspect, screenCornerRadius: radius,
 }));
+
+extraScenes.push({
+  id: "laptop-monitor-01", version: 1, name: "Laptop and monitor", category: "monitor", orientation: "landscape",
+  tags: ["desk", "light", "front", "multi-screen"], description: "A laptop and monitor displaying the same screenshot and crop.",
+  license: "Generated for this application; distribution and user exports permitted under applicable OpenAI output terms.",
+  sceneSrc: "/mockups/laptop-monitor-01/scene.webp", previewSrc: "/mockups/laptop-monitor-01/preview.webp",
+  sceneWidth: 1672, sceneHeight: 941,
+  screenCorners: [{ x: 0.4324, y: 0.1382 }, { x: 0.9462, y: 0.1382 }, { x: 0.9462, y: 0.6334 }, { x: 0.4324, y: 0.6334 }],
+  screenAspectRatio: 1.84, screenCornerRadius: 0,
+  additionalScreens: [{ screenCorners: [{ x: 0.0855, y: 0.3762 }, { x: 0.3923, y: 0.3762 }, { x: 0.3923, y: 0.7258 }, { x: 0.0855, y: 0.7258 }], screenAspectRatio: 1.56, screenCornerRadius: 0 }],
+});

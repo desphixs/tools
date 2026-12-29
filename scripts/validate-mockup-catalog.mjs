@@ -32,7 +32,8 @@ async function imageMetadata(source) {
   return sharp(Buffer.from(await response.arrayBuffer())).metadata();
 }
 
-const manifest = await loadModule("src/features/device-mockups/catalog-manifest.ts");
+const extraScenes = await loadModule("src/features/device-mockups/extra-scenes.ts");
+const manifest = await loadModule("src/features/device-mockups/catalog-manifest.ts", { "./extra-scenes": extraScenes });
 const { validateTemplate } = await loadModule("src/features/device-mockups/catalog.ts", { "./catalog-manifest": manifest });
 const seen = new Set();
 const errors = [];
