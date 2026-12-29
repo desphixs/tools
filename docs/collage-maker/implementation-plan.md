@@ -37,11 +37,11 @@ Deliver the work in the order below, using small, coherent commits. Keep the exi
 
 ## 5. Local saving, recovery, and project portability
 
-- [ ] Show an accurate saving state such as **Saving locally**, **Saved locally**, or **Could not save**, based on completed storage operations. Explain that local recovery belongs to the current browser and that downloading a project provides a portable copy. Provide a clear recovery action with its saved timestamp.
-- [ ] Handle unavailable storage, quota exhaustion, missing images, interrupted saves, and project import errors with actionable messages. Avoid claiming a draft is safe until both its composition and required assets are persisted. Preserve the current work when recovery or import fails.
-- [ ] Add cleanup for unused stored assets without deleting anything referenced by the current draft, tray, background, undo/redo history, or an in-progress operation. Define when cleanup happens and verify it against recovery and project save/open; never delete an asset merely because it is not currently placed.
-- [ ] Version and validate any project or storage schema changes; migrate existing drafts and project files or provide a clear compatibility path. Ensure exported project files include all assets needed to restore the intended project, including reusable tray images.
-- [ ] Verify reload and recovery, storage failures, quota limits, cleanup, missing assets, and opening existing and newly saved projects. Confirm that portable project files restore image assignments, layouts, crop, styling, and tray contents.
+- [x] Show local saving, saved, failure, and pending-recovery states; explain browser-local recovery and portable project downloads. Offer timestamped recovery and an explicit discard action.
+- [x] Save a draft and all referenced photos in one storage transaction. Report storage, quota, missing-image, interrupted-save, and import errors; validate recovery images before changing the current collage, and stage imported assets with fresh IDs before applying the project. Newer edits made during import require confirmation before replacement.
+- [x] Add an explicit cleanup action that protects the current project, library, background, recovery draft, undo/redo history, and in-progress operations. The storage transaction also protects the persisted draft and recent assets. Cleanup requires browser locks and refuses to run while another Collage Maker tab is open; browsers without locks keep assets and disable cleanup. Cleanup is not automatic.
+- [x] Write version 2 project files and version 2 draft records, while accepting supported version 1 project files and legacy draft records. Portable files include placed photos, background images, and the reusable library. Local draft changes are coordinated across supported browser tabs; retry saving after other Collage Maker tabs are closed.
+- [x] Implement recovery, storage-failure handling, cleanup, and portable project restoration. Hands-on and automated verification of reload, quota, missing assets, cleanup, compatibility, and project round trips remains deferred to section 6; this checkbox records implementation, not a test result.
 
 ## 6. Export and final verification
 
