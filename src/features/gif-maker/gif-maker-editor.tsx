@@ -80,13 +80,35 @@ type ImageFrame = {
   duration: number;
 };
 
-type GeneratedGif = { url: string; size: number; dimensions: Dimensions; frames: number };
+type GeneratedGif = { url: string; size: number; dimensions: Dimensions; frames: number; duration: number; filename: string; sourceKey: string; outdated: boolean };
 type ActiveExport = { controller: AbortController; session: GifEncoderSession | null };
 
 const selectClassName = "h-9 w-full rounded-[var(--radius-control)] border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50";
 const fieldClassName = "block space-y-1.5 text-sm";
 const labelClassName = "block text-xs font-medium text-foreground";
 const rangeClassName = "h-5 w-full cursor-pointer accent-primary";
+
+const EXPORT_PRESETS = {
+  small: { label: "Smaller file", outputSize: 320, fps: 8 },
+  balanced: { label: "Balanced", outputSize: 480, fps: 12 },
+  quality: { label: "Higher quality", outputSize: 640, fps: 15 },
+} as const;
+
+function GeneratedGifResult({ generated, onDownload }: { generated: GeneratedGif; onDownload: () => void }) {
+  return <Card>
+    <CardHeader className="gap-1 border-b border-border/70 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <CardTitle>{generated.outdated ? "Previous GIF" : "Generated GIF"}</CardTitle>
+          <CardDescription className="mt-1">{generated.dimensions.width} × {generated.dimensions.height} · {generated.frames} frames · {(generated.duration / 1000).toFixed(2)}s · {formatBytes(generated.size)}</CardDescription>
+          {generated.outdated && <p className="mt-2 text-sm text-muted-foreground">Your edit has changed. Create a new GIF to include the latest changes.</p>}
+        </div>
+        <Button onClick={onDownload}><Download data-icon="inline-start" /> {generated.outdated ? "Download previous GIF" : "Download GIF"}</Button>
+      </div>
+    </CardHeader>
+    <CardContent><div className="flex min-h-48 items-center justify-center overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-4 sm:min-h-64"><Image src={generated.url} alt={generated.outdated ? "Previous animated GIF" : "Generated animated GIF"} width={generated.dimensions.width} height={generated.dimensions.height} unoptimized className="max-h-[28rem] max-w-full object-contain" /></div></CardContent>
+  </Card>;
+}
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -228,7 +250,7 @@ export function GifMakerEditor() {
   const activeExport = useRef<ActiveExport | null>(null);
 
   const clearGenerated = useCallback(() => {
-    setGenerated(null);
+    setGenerated((current) => current && !current.outdated ? { ...current, outdated: true } : current);
     setStatus("");
   }, []);
 
@@ -512,6 +534,12 @@ export function GifMakerEditor() {
       : { width: 16, height: 9 };
   const outputDimensions = getOutputDimensions(sourceDimensions, settings);
   const videoFrames = video ? getVideoFrameCount(clipStart, clipEnd, settings.fps) : 0;
+  const frameCount = mode === "video" ? videoFrames : images.length;
+  const sourceKey = mode === "video" ? video?.url ?? "" : images.map((frame) => frame.id).join("|");
+  const sizeEstimate = generated && generated.sourceKey === sourceKey && generated.frames > 0 && frameCount > 0
+    ? Math.round(generated.size * (outputDimensions.width * outputDimensions.height) / (generated.dimensions.width * generated.dimensions.height) * frameCount / generated.frames)
+    : null;
+  const preset = (Object.entries(EXPORT_PRESETS).find(([, value]) => value.outputSize === settings.outputSize && (mode === "images" || value.fps === settings.fps))?.[0] ?? "custom");
   const canCreate = mode === "video"
     ? Boolean(video && videoFrames >= 2 && clipEnd - clipStart <= MAX_VIDEO_CLIP_SECONDS + 0.001)
     : images.length >= MIN_IMAGE_FRAMES && images.length <= MAX_IMAGE_FRAMES;
@@ -589,7 +617,8 @@ export function GifMakerEditor() {
       if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
       if (blob.size === 0) throw new Error("The GIF could not be created. Try different settings or smaller source files.");
       const url = URL.createObjectURL(blob);
-      setGenerated({ url, size: blob.size, dimensions, frames: frameCount });
+      const duration = mode === "video" ? Math.round(frameCount * 100 / settings.fps) * 10 : images.reduce((total, frame) => total + frame.duration, 0);
+      setGenerated({ url, size: blob.size, dimensions, frames: frameCount, duration, filename: `${mode === "video" && video ? safeFileBase(video.file.name) : "gif-maker"}.gif`, sourceKey, outdated: false });
       setNotice("GIF ready to download.");
       setStatus("GIF created.");
       setProgress(100);
@@ -612,17 +641,17 @@ export function GifMakerEditor() {
       setBusy(false);
       setProgress(null);
     }
-  }, [busy, canCreate, clipStart, images, mode, settings, video, videoFrames]);
+  }, [busy, canCreate, clipStart, images, mode, settings, sourceKey, video, videoFrames]);
 
   const downloadGif = useCallback(() => {
     if (!generated) return;
     const anchor = document.createElement("a");
     anchor.href = generated.url;
-    anchor.download = `${mode === "video" && video ? safeFileBase(video.file.name) : "gif-maker"}.gif`;
+    anchor.download = generated.filename;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-  }, [generated, mode, video]);
+  }, [generated]);
 
   const shownImage = images[selectedFrame] ?? images[0] ?? null;
   const stageStyle = { aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}`, width: `min(100%, calc(55dvh * ${outputDimensions.width / outputDimensions.height}))` };
@@ -670,6 +699,7 @@ export function GifMakerEditor() {
             </div>
             {error && <p className="rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
             {notice && !error && <p className="text-sm text-muted-foreground" role="status">{notice}</p>}
+            {generated && <GeneratedGifResult generated={generated} onDownload={downloadGif} />}
           </section>
         ) : <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
           <div className="space-y-5">
@@ -730,24 +760,7 @@ export function GifMakerEditor() {
               </CardContent>
             </Card>
 
-            {generated && (
-              <Card>
-                <CardHeader className="gap-1 border-b border-border/70 pb-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <CardTitle>Generated GIF</CardTitle>
-                      <CardDescription className="mt-1">{generated.dimensions.width} × {generated.dimensions.height} · {generated.frames} frames · {formatBytes(generated.size)}</CardDescription>
-                    </div>
-                    <Button onClick={downloadGif}><Download data-icon="inline-start" /> Download GIF</Button>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex min-h-48 items-center justify-center overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-4 sm:min-h-64">
-                    <Image src={generated.url} alt="Animated GIF preview" width={generated.dimensions.width} height={generated.dimensions.height} unoptimized className="max-h-[28rem] max-w-full object-contain" />
-                  </div>
-                </CardContent>
-              </Card>
-            )}
+            {generated && <GeneratedGifResult generated={generated} onDownload={downloadGif} />}
           </div>
 
           <div data-gif-settings-sidebar className="space-y-4">
@@ -777,12 +790,6 @@ export function GifMakerEditor() {
                             <FileVideo className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                             <div className="min-w-0"><p className="truncate text-sm font-medium">{video.file.name}</p><p className="text-xs text-muted-foreground">{formatDuration(video.duration)} · {formatBytes(video.file.size)}</p></div>
                           </div>
-                        </div>
-                        <div className="space-y-3 rounded-[var(--radius-control)] border border-border p-3">
-                          <Field label="Frame rate" hint={`${settings.fps} fps`}>
-                            <input aria-label="Frame rate" type="range" min={MIN_VIDEO_FPS} max={MAX_VIDEO_FPS} step={1} value={settings.fps} onChange={(event) => updateSettings({ fps: Number(event.target.value) })} className={rangeClassName} disabled={busy} />
-                          </Field>
-                          <p className="text-xs text-muted-foreground">About {videoFrames} frames. Higher frame rates and larger sizes take longer to export.</p>
                         </div>
                       </div>
                     )}
@@ -834,6 +841,20 @@ export function GifMakerEditor() {
                 <div className="border-t border-border pt-4">
                   <h3 className="mb-3 text-sm font-medium">Output</h3>
                   <div className="space-y-3">
+                    <Field label="Export preset">
+                      <select aria-label="Export preset" value={preset} disabled={busy || preparingSources} className={selectClassName} onChange={(event) => {
+                        const value = EXPORT_PRESETS[event.target.value as keyof typeof EXPORT_PRESETS];
+                        if (value) updateSettings({ outputSize: value.outputSize, ...(mode === "video" ? { fps: value.fps } : {}) });
+                      }}>
+                        {preset === "custom" && <option value="custom">Custom</option>}
+                        {Object.entries(EXPORT_PRESETS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+                      </select>
+                    </Field>
+                    <p className="text-xs text-muted-foreground">Smaller files use fewer pixels{mode === "video" ? " and frames" : ""}; higher quality can take longer and use more space.</p>
+                    <div className="rounded-[var(--radius-control)] border border-border bg-muted/30 p-3 text-sm">
+                      <p>{outputDimensions.width} × {outputDimensions.height} px · {frameCount} frames</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{sizeEstimate !== null ? `Rough estimate: ${formatBytes(sizeEstimate)}. Actual size can vary greatly with content and settings.` : "File size depends on the content and is shown after export."}</p>
+                    </div>
                     <Field label="Aspect ratio">
                       <select aria-label="Aspect ratio" value={settings.aspect} onChange={(event) => updateSettings({ aspect: event.target.value as GifAspect })} className={selectClassName} disabled={busy}>
                         <option value="original">Original</option><option value="square">Square</option><option value="portrait">Portrait · 4:5</option><option value="landscape">Landscape · 16:9</option>
@@ -854,6 +875,9 @@ export function GifMakerEditor() {
                     <details className="rounded-[var(--radius-control)] border border-border">
                       <summary className="cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">More output settings</summary>
                       <div className="space-y-3 border-t border-border p-3">
+                    {mode === "video" && <Field label="Frame rate" hint={`${settings.fps} fps`}>
+                      <input aria-label="Frame rate" type="range" min={MIN_VIDEO_FPS} max={MAX_VIDEO_FPS} step={1} value={settings.fps} onChange={(event) => updateSettings({ fps: Number(event.target.value) })} className={rangeClassName} disabled={busy || preparingSources} />
+                    </Field>}
                     <Field label="Maximum size" hint="No upscaling">
                       <select aria-label="Maximum output size" value={settings.outputSize} onChange={(event) => updateSettings({ outputSize: Number(event.target.value) as GifSettings["outputSize"] })} className={selectClassName} disabled={busy}>
                         <option value={320}>Small · 320 px</option><option value={480}>Medium · 480 px</option><option value={MAX_OUTPUT_DIMENSION}>Large · {MAX_OUTPUT_DIMENSION} px</option>
@@ -881,7 +905,7 @@ export function GifMakerEditor() {
                     </div>
                   ) : (
                     <Button className="w-full" size="lg" onClick={createGif} disabled={!canCreate || preparingSources}>
-                      <Sparkles data-icon="inline-start" /> Create GIF
+                      <Sparkles data-icon="inline-start" /> {generated ? "Create new GIF" : "Create GIF"}
                     </Button>
                   )}
                 </div>
@@ -909,11 +933,11 @@ export function GifMakerEditor() {
                 {progress !== null && <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div>}
               </div>
             </div>
-          ) : generated ? (
+          ) : generated && !generated.outdated ? (
             <Button className="w-full" size="lg" onClick={downloadGif}><Download data-icon="inline-start" /> Download GIF</Button>
           ) : (
             <Button className="w-full" size="lg" onClick={createGif} disabled={!canCreate || preparingSources}>
-              <Sparkles data-icon="inline-start" /> Create GIF
+              <Sparkles data-icon="inline-start" /> {generated ? "Create new GIF" : "Create GIF"}
             </Button>
           )}
           {busy && <Button variant="outline" onClick={cancelExport}>Cancel</Button>}
