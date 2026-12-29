@@ -22,6 +22,8 @@ import { CELL_DRAG, PHOTO_DRAG, CellList, PhotoTray } from "./photo-library";
 import { layoutCells } from "./layouts";
 import { TemplateGallery } from "./template-gallery";
 import { moveCell, resizeCell, resizeHandle, rotatePoint, type SnapGuides } from "./canvas-interactions";
+import { canvasPresets } from "./export-presets";
+import { ExportDialog } from "./export-dialog";
 
 type EditPanel = "layout" | "cell" | "background" | "photos" | "cells";
 type HistoryEntry = { composition: CollageComposition; selectedId: string | null };
@@ -30,13 +32,6 @@ type CanvasDrag = {
   pointerId: number; cellId: string; startX: number; startY: number;
   initial: CollageCell; mode: "move" | "resize" | "crop"; started: boolean;
 };
-
-const canvasPresets = [
-  { name: "Square", width: 1080, height: 1080 },
-  { name: "Portrait", width: 1080, height: 1350 },
-  { name: "Landscape", width: 1200, height: 675 },
-  { name: "Story", width: 1080, height: 1920 },
-] as const;
 
 function readImage(file: Blob): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
@@ -121,6 +116,7 @@ export function CollageEditor() {
   const recoveryBlockedRef = useRef(false);
   const cleanupInProgressRef = useRef(false);
   const pendingAssetRefs = useRef(new Map<symbol, string[]>());
+  const exportOperationRef = useRef<symbol | null>(null);
   const sessionLockNameRef = useRef(`collage-maker-session:${crypto.randomUUID()}`);
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
@@ -141,6 +137,7 @@ export function CollageEditor() {
   const [guides, setGuides] = useState<SnapGuides>({});
   const [swapFrom, setSwapFrom] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
+  const [exportSnapshot, setExportSnapshot] = useState<CollageComposition | null>(null);
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const [storageReady, setStorageReady] = useState(false);
@@ -651,33 +648,29 @@ export function CollageEditor() {
     finally { openingProjectRef.current = false; setBusy(null); }
   };
 
-  const exportImage = async (format: "png" | "jpeg") => {
-    setBusy("Preparing export…");
-    setError(null);
-    const current = compositionRef.current;
+  const resolveExportImages = useCallback(async (current: CollageComposition) => {
+    const result = new Map<string, LoadedImage>();
+    const ids = [...new Set([current.background.imageId, ...current.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))];
+    for (const id of ids) {
+      const asset = volatileAssetsRef.current.get(id) ?? await collageStorage.getAsset(id);
+      if (!asset) throw new Error("A photo used in this collage is missing. Replace it or open a complete project file before exporting.");
+      result.set(id, await loadImage(asset.blob));
+    }
+    return result;
+  }, []);
+
+  const openExport = () => {
+    const snapshot = compositionRef.current;
     const operationId = Symbol("image export");
-    pendingAssetRefs.current.set(operationId, projectAssetIds(current));
-    try {
-      if (current.canvas.width > MAX_CANVAS_DIMENSION || current.canvas.height > MAX_CANVAS_DIMENSION || current.canvas.width * current.canvas.height > MAX_CANVAS_PIXELS) throw new Error("The export dimensions are too large. Choose a smaller canvas size.");
-      const exportImages = new Map(images);
-      const requiredIds = [...new Set([current.background.imageId, ...current.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))];
-      for (const id of requiredIds) {
-        if (exportImages.has(id)) continue;
-        const asset = volatileAssetsRef.current.get(id) ?? await collageStorage.getAsset(id);
-        if (!asset) throw new Error("An image used in this collage is missing. Replace it before exporting.");
-        exportImages.set(id, await loadImage(asset.blob));
-      }
-      const canvas = document.createElement("canvas");
-      renderComposition(canvas, current, exportImages, null, false, format === "jpeg" ? "#ffffff" : undefined);
-      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((result) => result ? resolve(result) : reject(new Error("The image could not be exported. Try a smaller canvas size.")), format === "png" ? "image/png" : "image/jpeg", 0.92));
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `collage-${current.canvas.width}x${current.canvas.height}.${format === "jpeg" ? "jpg" : "png"}`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not export this collage."); }
-    finally { pendingAssetRefs.current.delete(operationId); setBusy(null); }
+    pendingAssetRefs.current.set(operationId, projectAssetIds(snapshot));
+    exportOperationRef.current = operationId;
+    setExportSnapshot(snapshot);
+  };
+
+  const closeExport = () => {
+    if (exportOperationRef.current) pendingAssetRefs.current.delete(exportOperationRef.current);
+    exportOperationRef.current = null;
+    setExportSnapshot(null);
   };
 
   const canvasPoint = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -959,8 +952,9 @@ export function CollageEditor() {
       {composition.layout.type === "grid" && <Button variant="outline" size="sm" className="w-full" onClick={addGridRow} disabled={composition.cells.length >= MAX_CELLS}>{composition.layout.rows < 6 ? "Add row" : "Add column"}</Button>}
       <RangeField label="Cell spacing" value={composition.layout.gap} min={0} max={120} format={(value) => `${Math.round(value)} px`} onChange={(gap) => patchLayout({ gap })} onStart={beginEdit} onEnd={endEdit} />
       <RangeField label="Outer padding" value={composition.layout.padding} min={0} max={300} format={(value) => `${Math.round(value)} px`} onChange={(padding) => patchLayout({ padding })} onStart={beginEdit} onEnd={endEdit} />
-      <div className="space-y-2"><span className="text-xs font-medium">Canvas size</span><div className="grid grid-cols-2 gap-2">{canvasPresets.map((preset) => <Button key={preset.name} size="sm" variant={composition.canvas.width === preset.width && composition.canvas.height === preset.height ? "secondary" : "outline"} className="justify-between" onClick={() => chooseCanvasSize(preset.width, preset.height)}><span>{preset.name}</span><span className="text-[10px] text-muted-foreground">{preset.width}×{preset.height}</span></Button>)}</div></div>
+      <div className="space-y-3"><span className="text-xs font-medium">Canvas size</span>{(["Social", "Print"] as const).map((group) => <div key={group} className="space-y-2"><span className="text-xs text-muted-foreground">{group}</span><div className="grid grid-cols-2 gap-2">{canvasPresets.filter((preset) => preset.group === group).map((preset) => <Button key={preset.name} size="sm" variant={composition.canvas.width === preset.width && composition.canvas.height === preset.height ? "secondary" : "outline"} className="h-auto min-h-10 flex-col items-start gap-0.5 py-1.5" onClick={() => chooseCanvasSize(preset.width, preset.height)}><span>{preset.name}</span><span className="text-[10px] text-muted-foreground">{preset.width} x {preset.height} px / {preset.detail}</span></Button>)}</div></div>)}<p className="text-xs text-muted-foreground">Print presets use pixel dimensions calculated at 300 pixels per inch. The exported file may not include print-resolution metadata.</p></div>
       <div className="grid grid-cols-2 gap-3"><CanvasDimensionField label="Width" value={composition.canvas.width} onCommit={(width) => chooseCanvasSize(width, composition.canvas.height)} /><CanvasDimensionField label="Height" value={composition.canvas.height} onCommit={(height) => chooseCanvasSize(composition.canvas.width, height)} /></div>
+      <p className="text-xs text-muted-foreground">Custom size: 200-4096 pixels per side, up to 16 megapixels.</p>
       <RangeField label="Canvas corner radius" value={composition.canvas.radius} min={0} max={120} format={(value) => `${Math.round(value)} px`} onChange={(radius) => edit((current) => ({ ...current, canvas: { ...current.canvas, radius } }))} onStart={beginEdit} onEnd={endEdit} />
       <div className="space-y-2"><Button variant="outline" className="w-full" onClick={() => fileImagesRef.current?.click()}><ImagePlus /> Add images</Button><p className="text-center text-[11px] text-muted-foreground">{composition.cells.filter((cell) => cell.assetId).length} of {composition.cells.length} cells filled</p></div>
       <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={resetCollage}><RotateCcw /> Reset collage</Button>
@@ -1014,7 +1008,7 @@ export function CollageEditor() {
     <div className="flex min-h-screen flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 px-3 py-2.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-2"><Link href="/" onClick={guardHome} aria-label="Back to tools" className="rounded-[var(--radius-control)] p-2 text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link><ToolBrandMark /><div className="min-w-0"><h1 className="truncate text-sm font-semibold">Collage Maker</h1><p className="hidden text-[11px] text-muted-foreground sm:block">{composition.canvas.width} × {composition.canvas.height} px{dirty ? " · Changes since download" : ""}</p></div></div>
-        <div className="flex items-center gap-1 sm:gap-2"><Button size="icon-sm" variant="ghost" aria-label="Undo" title="Undo (Ctrl/Cmd+Z)" disabled={!canUndo || Boolean(busy)} onClick={undo}><Undo2 /></Button><Button size="icon-sm" variant="ghost" aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled={!canRedo || Boolean(busy)} onClick={redo}><Redo2 /></Button><span className="mx-1 hidden h-6 w-px bg-border sm:block" /><Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={() => fileProjectRef.current?.click()}><FileUp /> Open</Button><Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={() => void downloadProject()} disabled={Boolean(busy)}><Download /> Save project</Button><Button size="icon-sm" variant="ghost" aria-label="Save project" title="Save project" className="sm:hidden" disabled={Boolean(busy)} onClick={() => void downloadProject()}><Download /></Button><Button size="sm" variant={preview ? "secondary" : "outline"} onClick={() => setPreview(!preview)}><Eye className="sm:mr-1" /><span className="hidden sm:inline">{preview ? "Edit" : "Preview"}</span></Button><div className="relative"><select aria-label="Export image" disabled={Boolean(busy)} onChange={(event) => { if (event.target.value) void exportImage(event.target.value as "png" | "jpeg"); event.currentTarget.value = ""; }} className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"><option value="">Export</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select><Button size="sm" disabled={Boolean(busy)}><ArrowDownToLine className="sm:mr-1" /><span className="hidden sm:inline">Export</span><ChevronDown className="ml-1 size-3" /></Button></div><Button size="icon-sm" variant="ghost" aria-label="Open project" title="Open project" className="sm:hidden" onClick={() => fileProjectRef.current?.click()}><FileUp /></Button></div>
+        <div className="flex items-center gap-1 sm:gap-2"><Button size="icon-sm" variant="ghost" aria-label="Undo" title="Undo (Ctrl/Cmd+Z)" disabled={!canUndo || Boolean(busy)} onClick={undo}><Undo2 /></Button><Button size="icon-sm" variant="ghost" aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled={!canRedo || Boolean(busy)} onClick={redo}><Redo2 /></Button><span className="mx-1 hidden h-6 w-px bg-border sm:block" /><Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={() => fileProjectRef.current?.click()}><FileUp /> Open</Button><Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={() => void downloadProject()} disabled={Boolean(busy)}><Download /> Save project</Button><Button size="icon-sm" variant="ghost" aria-label="Save project" title="Save project" className="sm:hidden" disabled={Boolean(busy)} onClick={() => void downloadProject()}><Download /></Button><Button size="sm" variant={preview ? "secondary" : "outline"} onClick={() => setPreview(!preview)}><Eye className="sm:mr-1" /><span className="hidden sm:inline">{preview ? "Edit" : "Preview"}</span></Button><Button size="sm" onClick={openExport} disabled={Boolean(busy)}><ArrowDownToLine className="sm:mr-1" /><span>Export</span></Button><Button size="icon-sm" variant="ghost" aria-label="Open project" title="Open project" className="sm:hidden" onClick={() => fileProjectRef.current?.click()}><FileUp /></Button></div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-xs text-muted-foreground"><span role="status">{localSaveStatus === "loading" ? "Checking local storage" : localSaveStatus === "saving" ? "Saving locally" : localSaveStatus === "saved" ? "Saved locally" : localSaveStatus === "recovery" ? "Recovery draft awaiting your choice" : "Could not save locally"}. Local recovery stays in this browser; download a project file for a portable copy.</span>{localSaveStatus === "failed" && <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void retryLocalSave()}>Retry</Button>}</div>
       {recovery && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-4 py-2 text-xs"><span>Recovery draft from {new Date(recovery.updatedAt).toLocaleString()}. Restore it or discard it to continue saving locally.</span><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void restoreRecovery()}>Restore draft</Button><Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => void discardRecovery()}>Discard draft</Button></div></div>}
@@ -1043,6 +1037,7 @@ export function CollageEditor() {
     <input ref={fileCellImageRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const target = imageTargetRef.current; imageTargetRef.current = null; if (event.target.files && target) void addImages(event.target.files, target); event.currentTarget.value = ""; }} />
     <input ref={fileBackgroundRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { void addBackgroundImage(event.target.files?.[0]); event.currentTarget.value = ""; }} />
     <input ref={fileProjectRef} type="file" accept=".collage,application/json" className="sr-only" onChange={(event) => { void openProject(event.target.files?.[0]); event.currentTarget.value = ""; }} />
+    {exportSnapshot && <ExportDialog composition={exportSnapshot} resolveImages={resolveExportImages} onClose={closeExport} onChangeSize={() => { closeExport(); setPanel("layout"); }} onDownload={() => { closeExport(); setNotice("Image downloaded."); }} />}
     {busy && <div role="status" className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-xs shadow-[var(--shadow-popover)]"><LoaderCircle className="size-4 animate-spin" />{busy}</div>}
   </main>;
 }
