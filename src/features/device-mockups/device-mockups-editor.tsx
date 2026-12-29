@@ -50,6 +50,7 @@ import { hasTransparentBackground, outputLayout, outputSize, renderOutput } from
 import { sameEmbeddedTemplate, validateEmbeddedTemplate } from "./project-template";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
 import { loadMockupImage, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
+import { SocialTransferBanner } from "./social-transfer-banner";
 
 type EditorSnapshot = { composition: MockupComposition; asset: MockupAsset | null };
 
@@ -454,11 +455,11 @@ export function DeviceMockupsEditor() {
     setNotice(null);
     if (!SUPPORTED_MIME_TYPES.includes(file.type)) {
       setError("Choose a PNG, JPEG, or WebP image.");
-      return;
+      return false;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
       setError("This image is larger than 40 MB. Choose a smaller file.");
-      return;
+      return false;
     }
 
     const objectUrl = URL.createObjectURL(file);
@@ -466,7 +467,7 @@ export function DeviceMockupsEditor() {
       const decoded = await loadMockupImage(objectUrl);
       if (decoded.width > MAX_SOURCE_DIMENSION || decoded.height > MAX_SOURCE_DIMENSION || decoded.width * decoded.height > MAX_SOURCE_PIXELS) {
         setError("This image is too large to edit. Use an image up to 16,000 pixels per side and 32 megapixels total.");
-        return;
+        return false;
       }
       const nextAsset: MockupAsset = {
         id: createMockupAssetId(),
@@ -486,8 +487,10 @@ export function DeviceMockupsEditor() {
         panY: 0,
       };
       applyEdit(nextComposition, nextAsset);
+      return true;
     } catch {
       setError("This image could not be opened. Try another PNG, JPEG, or WebP file.");
+      return false;
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
@@ -791,6 +794,7 @@ export function DeviceMockupsEditor() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
+      <SocialTransferBanner onImport={addImage} onReturn={async () => { await deviceMockupStorage.saveDraft({ key: "active", composition: compositionRef.current, asset: assetRef.current, updatedAt: Date.now() }); }} disabled={!storageReady || Boolean(recovery) || busy !== null} />
       <div className="flex min-h-16 flex-wrap items-center gap-3 border-b border-border px-4 py-2 sm:px-6">
         <Link href="/" onClick={handleHomeNavigation} aria-label="Back to tools" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
           <ArrowLeft className="size-4" />

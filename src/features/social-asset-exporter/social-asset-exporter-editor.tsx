@@ -20,6 +20,9 @@ import {
 } from "./storage";
 import { createProjectFile, readProjectFile, saveBlob } from "./project-file";
 import { createZip } from "./zip";
+import { saveMockupTransfer } from "./mockup-transfer";
+import { deleteBrandPreset, listBrandPresets, MAX_PRESETS, saveBrandPreset, type BrandPreset } from "./brand-presets";
+import { BrandPresetsPanel } from "./brand-presets-panel";
 
 type EditorSnapshot = { composition: SocialPackComposition; assets: SocialImageAsset[] };
 type ControlScope = "all" | "variant";
@@ -126,6 +129,7 @@ export function SocialAssetExporterEditor() {
   const [busy, setBusy] = useState<string | null>(null);
   const [actualSizes, setActualSizes] = useState<StoredOutputSize>({});
   const [exportedCount, setExportedCount] = useState(0);
+  const [brandPresets, setBrandPresets] = useState<BrandPreset[]>([]);
   const sourcePicker = useRef<HTMLInputElement>(null);
   const logoPicker = useRef<HTMLInputElement>(null);
   const projectPicker = useRef<HTMLInputElement>(null);
@@ -218,6 +222,8 @@ export function SocialAssetExporterEditor() {
   }, [applySnapshot, updateHistoryState]);
 
   useEffect(() => { stateRef.current = { composition, assets }; }, [composition, assets]);
+
+  useEffect(() => { void listBrandPresets().then(setBrandPresets).catch(() => setNotice("Brand presets are unavailable in this browser.")); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -363,7 +369,15 @@ export function SocialAssetExporterEditor() {
       const project = await readProjectFile(file);
       commit(project.composition, project.assets);
       setActivePlacement(project.composition.selectedPlacementIds[0]);
-      setNotice("Project opened. Its source images remain local to this device.");
+      let imported = 0;
+      try {
+        const existing = await listBrandPresets();
+        for (const preset of project.brandPresets.slice(0, Math.max(0, MAX_PRESETS - existing.length))) {
+          await saveBrandPreset({ ...preset, id: crypto.randomUUID() }); imported += 1;
+        }
+        setBrandPresets(await listBrandPresets());
+        setNotice(`Project opened. ${imported} brand preset${imported === 1 ? "" : "s"} imported${imported < project.brandPresets.length ? "; remove local presets to make room for the rest" : ""}.`);
+      } catch { setNotice("Project opened, but its brand presets could not be saved locally."); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "This project could not be opened."); }
     finally { setBusy(null); }
   }, [commit]);
@@ -384,6 +398,7 @@ export function SocialAssetExporterEditor() {
     const source = current.assets.find((asset) => asset.id === current.composition.sourceId);
     if (!source) return setError("Add a master image before exporting the pack.");
     if (current.composition.outputFormat !== "image/jpeg" && current.composition.selectedPlacementIds.some((id) => PLACEMENT_BY_ID[id].platform === "App Store")) return setError("Choose JPEG for App Store screenshots. Apple requires images without an alpha channel; JPEG ensures an opaque export.");
+    if (current.composition.outputFormat === "image/webp") return setError("Choose PNG or JPEG for these platform placements; WebP is not listed for the selected formats.");
     if (selectedUpscales.length && !acceptUpscale) return setError("Review the source upscaling warning and confirm before exporting.");
     const loadedSource = images[source.id];
     if (!loadedSource) return setError("The master image is still loading. Try export again in a moment.");
@@ -401,6 +416,8 @@ export function SocialAssetExporterEditor() {
         const settings = effectiveSettings(current.composition, id);
         const renderSettings = current.composition.outputFormat === "image/jpeg" && settings.background === null ? { ...settings, background: "#ffffff" } : settings;
         const rendered = await renderVariantBlob(source, loadedSource, id, renderSettings, current.composition, loadedLogo, current.composition.outputFormat, current.composition.quality);
+        const limit = placement.platform === "LinkedIn" ? 5 : placement.platform === "Pinterest" ? 20 : placement.platform === "YouTube" ? 50 : null;
+        if (limit && rendered.blob.size > limit * 1024 * 1024) throw new Error(`${placement.platform} ${placement.name} exceeds ${limit} MB. Choose JPEG or reduce quality and try again.`);
         const extension = current.composition.outputFormat === "image/jpeg" ? "jpg" : current.composition.outputFormat.split("/")[1];
         const base = slugify(current.composition.packName);
         outputs.push({ path: `${placement.platform}/${placement.folder}/${base}__${id}.${extension}`, blob: rendered.blob });
@@ -416,12 +433,32 @@ export function SocialAssetExporterEditor() {
     finally { setBusy(null); }
   }
 
+  async function sendToMockup(batch = false) {
+    const current = stateRef.current;
+    const source = current.assets.find((item) => item.id === current.composition.sourceId);
+    const loaded = source ? images[source.id] : null;
+    const logo = current.composition.logoId ? images[current.composition.logoId] : null;
+    if (!source || !loaded || (current.composition.logoId && !logo)) return setError("Wait for the source and logo to finish loading.");
+    setBusy("Preparing mockup image…");
+    setError(null);
+    try {
+      const placement = PLACEMENT_BY_ID[activePlacement];
+      const result = await renderVariantBlob(source, loaded, activePlacement, effectiveSettings(current.composition, activePlacement), current.composition, logo ?? null, "image/png", 1);
+      const id = crypto.randomUUID();
+      await socialAssetStorage.saveDraft({ key: "active", composition: current.composition, assets: current.assets, updatedAt: Date.now() });
+      await saveMockupTransfer({ id, blob: result.blob, name: `${slugify(current.composition.packName)}-${activePlacement}.png`, packName: current.composition.packName, placementName: `${placement.platform} · ${placement.name}`, createdAt: Date.now() });
+      window.location.assign(`/tools/device-mockups${batch ? "/studio" : ""}?social-transfer=${encodeURIComponent(id)}`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the transfer locally. Download a project and try again."); }
+    finally { setBusy(null); }
+  }
+
   const saveProject = useCallback(async () => {
     const current = stateRef.current;
     setBusy("Saving project…");
     setError(null);
     try {
-      const blob = await createProjectFile(current.composition, current.assets);
+      const presets = await listBrandPresets();
+      const blob = await createProjectFile(current.composition, current.assets, presets);
       saveBlob(blob, `${slugify(current.composition.packName)}.socialpack`);
       setNotice(`Saved a ${formatBytes(blob.size)} project file with its source image and settings.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The project file could not be saved."); }
@@ -456,6 +493,18 @@ export function SocialAssetExporterEditor() {
   ], []);
 
   const detailsPanel = !presentationMode && <aside className="space-y-3 lg:sticky lg:top-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pb-3" aria-label="Pack overview and settings">
+    <BrandPresetsPanel presets={brandPresets} onSave={async (name) => {
+      const current = stateRef.current;
+      const logo = current.assets.find((item) => item.id === current.composition.logoId) ?? null;
+      try { await saveBrandPreset({ id: crypto.randomUUID(), name, brand: { ...current.composition.brand }, selectedPlacementIds: [...current.composition.selectedPlacementIds], logo }); setBrandPresets(await listBrandPresets()); setNotice("Brand preset saved."); return true; }
+      catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the brand preset."); return false; }
+    }} onApply={(preset) => {
+      const current = stateRef.current;
+      const logo = preset.logo ? { ...preset.logo, id: createAssetId() } : null;
+      const nextAssets = [...current.assets.filter((item) => item.id === current.composition.sourceId), ...(logo ? [logo] : [])];
+      commit({ ...current.composition, brand: { ...preset.brand }, selectedPlacementIds: [...preset.selectedPlacementIds], logoId: logo?.id ?? null }, nextAssets);
+      setActivePlacement(preset.selectedPlacementIds[0]); setNotice(`Applied ${preset.name}.`);
+    }} onRename={async (preset, name) => { try { await saveBrandPreset({ ...preset, name }); setBrandPresets(await listBrandPresets()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not rename the preset."); } }} onDelete={async (preset) => { try { await deleteBrandPreset(preset.id); setBrandPresets(await listBrandPresets()); } catch { setError("Could not remove the preset."); } }} onReset={() => { const current = stateRef.current; commit({ ...current.composition, brand: createDefaultComposition().brand, logoId: null }, current.assets.filter((item) => item.id === current.composition.sourceId)); setNotice("Current brand reset."); }} />
     <section className="rounded-[var(--radius-card)] border border-border bg-card p-3 shadow-[var(--shadow-card)]">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Pack overview</h2>
@@ -600,6 +649,8 @@ export function SocialAssetExporterEditor() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2.5 sm:px-4">
               {targetChecker}
               <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+                {sourceImage && <Button type="button" variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => void sendToMockup()}>Send to mockup</Button>}
+                {sourceImage && <Button type="button" variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => void sendToMockup(true)}>Send to batch</Button>}
                 {sourceImage && <Button type="button" variant="outline" size="sm" onClick={() => sourcePicker.current?.click()}><Upload className="mr-1 size-3.5" />{sourceAsset?.name ? "Replace master" : "Add master"}</Button>}
                 <span className="hidden sm:inline">{active.width} × {active.height} px · {ratioText(active.width, active.height)}</span>
               </div>

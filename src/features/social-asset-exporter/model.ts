@@ -76,10 +76,11 @@ export type SocialPackDraft = {
 
 export type SocialProjectFile = {
   kind: "social-asset-exporter-project";
-  version: 1;
+  version: 1 | 2;
   createdAt: string;
   composition: SocialPackComposition;
   assets: Array<Omit<SocialImageAsset, "blob"> & { dataUrl: string }>;
+  brandPresets?: Array<{ id: string; name: string; brand: BrandSettings; selectedPlacementIds: PlacementId[]; logo: (Omit<SocialImageAsset, "blob"> & { dataUrl: string }) | null }>;
 };
 
 export type EffectivePlacementSettings = SharedPlacementSettings & {

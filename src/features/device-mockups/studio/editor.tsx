@@ -18,6 +18,7 @@ import { canvasBlob, renderStudio, StudioResources } from "./render";
 import { ScreenControls } from "./screen-controls";
 import { studioStorage } from "./storage";
 import { makeZip } from "./zip";
+import { SocialTransferBanner } from "../social-transfer-banner";
 
 const inputClass = "h-9 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -161,8 +162,8 @@ export function DeviceMockupStudio() {
 
   const upload = async (file: File, target: "layer" | "batch", layerId?: string) => {
     setError("");
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { setError("Choose a PNG, JPEG, or WebP image."); return; }
-    if (file.size > MAX_UPLOAD_BYTES) { setError("Choose a screenshot under 40 MB."); return; }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { setError("Choose a PNG, JPEG, or WebP image."); return false; }
+    if (file.size > MAX_UPLOAD_BYTES) { setError("Choose a screenshot under 40 MB."); return false; }
     setBusy(true);
     const url = URL.createObjectURL(file);
     try {
@@ -173,7 +174,8 @@ export function DeviceMockupStudio() {
       const pruned = pruneAssets(next);
       if (pruned.assets.reduce((sum, item) => sum + item.blob.size, 0) > MAX_STUDIO_ASSET_BYTES) throw new Error("The screenshots exceed the 60 MB studio limit. Use smaller images.");
       edit(() => pruned);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The screenshot could not be opened."); }
+      return true;
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "The screenshot could not be opened."); return false; }
     finally { URL.revokeObjectURL(url); setBusy(false); }
   };
   const removeScreenshot = () => { if (selected) changeSettings(selected.id, { ...selected.settings, assetId: null, zoom: 1, panX: 0, panY: 0 }); };
@@ -239,6 +241,7 @@ export function DeviceMockupStudio() {
   if (recovery) return <main className="mx-auto max-w-lg space-y-4 p-8"><h1 className="text-lg font-semibold">Recover studio draft?</h1><p className="text-sm text-muted-foreground">A composition or batch from this browser is available.</p><div className="flex gap-2"><Button variant="outline" onClick={() => { setRecovery(null); setReady(true); saveQueue.current = saveQueue.current.catch(() => undefined).then(() => studioStorage.clear()).catch(() => setNotice("The previous local draft could not be cleared.")); }}>Start fresh</Button><Button onClick={() => { assign(recovery, false); dirtyRef.current = true; setDirty(true); setRecovery(null); setReady(true); }}>Restore draft</Button></div></main>;
 
   return <main className="min-h-screen bg-background text-foreground">
+    <SocialTransferBanner disabled={busy} onReturn={async () => { await studioStorage.save(docRef.current); }} onImport={async (file) => { const imported = await upload(file, "batch"); if (imported) setMode("batch"); return imported; }} />
     <header className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 sm:px-6"><Link href="/tools/device-mockups" onClick={(event) => { if (dirtyRef.current && !window.confirm("Leave the studio? Unsaved changes will be lost.")) event.preventDefault(); }} className="text-sm text-muted-foreground underline">Back to mockups</Link><div className="min-w-0 flex-1"><h1 className="text-sm font-semibold">Device Mockups Studio</h1><p className="text-xs text-muted-foreground">{dirty ? "Unsaved changes · draft kept in this browser" : "Compose and batch mockups"}</p></div><Button variant="outline" size="sm" disabled={!history.undo || busy} onClick={undo}>Undo</Button><Button variant="outline" size="sm" disabled={!history.redo || busy} onClick={redo}>Redo</Button><Button variant="outline" size="sm" disabled={busy} onClick={reset}>New</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => projectFile.current?.click()}>Open project</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => void saveProject()}>Download project</Button><Button size="sm" disabled={busy || !doc.layers.length} onClick={() => void exportComposition()}>Export image</Button><input ref={projectFile} type="file" accept=".mockupstudio,.devicemockup,application/json" className="sr-only" onChange={projectInput} /></header>
     <div className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
       <div role="group" aria-label="Studio mode" className="flex gap-2"><Button size="sm" variant={mode === "compose" ? "secondary" : "outline"} aria-pressed={mode === "compose"} onClick={() => setMode("compose")}>Compose</Button><Button size="sm" variant={mode === "batch" ? "secondary" : "outline"} aria-pressed={mode === "batch"} onClick={() => setMode("batch")}>Batch</Button></div>
