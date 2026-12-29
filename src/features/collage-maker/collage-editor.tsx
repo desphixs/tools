@@ -16,7 +16,7 @@ import {
   photoIdsFor, projectAssetIds, validateComposition, validateProject,
   type CollageAsset, type CollageCell, type CollageComposition, type CollageProjectFile,
 } from "./model";
-import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob } from "./storage";
+import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob, type RecoveryDraft } from "./storage";
 import { hitTestCell, renderComposition, type LoadedImage } from "./render";
 import { CELL_DRAG, PHOTO_DRAG, CellList, PhotoTray } from "./photo-library";
 import { layoutCells } from "./layouts";
@@ -25,6 +25,7 @@ import { moveCell, resizeCell, resizeHandle, rotatePoint, type SnapGuides } from
 
 type EditPanel = "layout" | "cell" | "background" | "photos" | "cells";
 type HistoryEntry = { composition: CollageComposition; selectedId: string | null };
+type LocalSaveStatus = "loading" | "saving" | "saved" | "failed" | "recovery";
 type CanvasDrag = {
   pointerId: number; cellId: string; startX: number; startY: number;
   initial: CollageCell; mode: "move" | "resize" | "crop"; started: boolean;
@@ -60,6 +61,11 @@ function loadImage(blob: Blob): Promise<LoadedImage> {
 function isTextInput(target: EventTarget | null) {
   const element = target as HTMLElement | null;
   return Boolean(element && (element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName)));
+}
+
+function localSaveError(cause: unknown) {
+  if (cause instanceof Error && cause.name === "QuotaExceededError") return "Browser storage is full. Free space or download a project file to keep your work.";
+  return cause instanceof Error && /missing|damaged|unsupported|close other|blocked/i.test(cause.message) ? cause.message : "Could not save locally. Check browser storage and download a project file to keep your work.";
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -106,7 +112,16 @@ export function CollageEditor() {
   const fileCellImageRef = useRef<HTMLInputElement>(null);
   const imageTargetRef = useRef<{ id: string; assetId: string | null } | null>(null);
   const addingImagesRef = useRef(false);
+  const openingProjectRef = useRef(false);
+  const addingBackgroundRef = useRef(false);
   const projectGenerationRef = useRef(0);
+  const revisionRef = useRef(0);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const recoveryRef = useRef<RecoveryDraft | null>(null);
+  const recoveryBlockedRef = useRef(false);
+  const cleanupInProgressRef = useRef(false);
+  const pendingAssetRefs = useRef(new Map<symbol, string[]>());
+  const sessionLockNameRef = useRef(`collage-maker-session:${crypto.randomUUID()}`);
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<Map<string, LoadedImage>>(new Map());
@@ -129,7 +144,12 @@ export function CollageEditor() {
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const [storageReady, setStorageReady] = useState(false);
-  const [recovery, setRecovery] = useState<CollageComposition | null>(null);
+  const [recovery, setRecovery] = useState<RecoveryDraft | null>(null);
+  const [localSaveStatus, setLocalSaveStatus] = useState<LocalSaveStatus>("loading");
+  const [saveRetry, setSaveRetry] = useState(0);
+  const [recoveryBlocked, setRecoveryBlocked] = useState(false);
+  const [cleanupAvailable, setCleanupAvailable] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,8 +167,20 @@ export function CollageEditor() {
   const setCurrent = useCallback((next: CollageComposition, markDirty = true) => {
     compositionRef.current = next;
     setComposition(next);
+    revisionRef.current += 1;
+    if (!recoveryRef.current && !recoveryBlockedRef.current) setLocalSaveStatus("saving");
     if (markDirty) { dirtyRef.current = true; setDirty(true); }
   }, []);
+
+  const withDraftLock = useCallback(async <T,>(operation: () => Promise<T>): Promise<T> => {
+    if (!navigator.locks) return operation();
+    if (!cleanupAvailable) throw new Error("Local storage is blocked. Reload the editor or download a project file.");
+    return navigator.locks.request("collage-maker-startup", async () => {
+      const locks = await navigator.locks.query();
+      if ((locks.held ?? []).some((lock) => lock.name.startsWith("collage-maker-session:") && lock.name !== sessionLockNameRef.current)) throw new Error("Close other Collage Maker tabs to save or change the local draft. Download a project file to keep your work.");
+      return operation();
+    });
+  }, [cleanupAvailable]);
 
   const beginEdit = useCallback(() => {
     if (transactionRef.current) return;
@@ -212,25 +244,68 @@ export function CollageEditor() {
 
   useEffect(() => {
     let active = true;
-    collageStorage.getDraft().then((draft) => {
-      if (active && draft && validateComposition(draft.composition)) setRecovery(draft.composition);
-    }).catch(() => { if (active) setNotice("Browser storage is unavailable. Download a project file to keep a portable copy."); }).finally(() => { if (active) setStorageReady(true); });
-    return () => { active = false; };
+    let release: (() => void) | undefined;
+    if (navigator.locks) {
+      void navigator.locks.request("collage-maker-startup", { mode: "shared" }, async () => {
+        await new Promise<void>((started, failed) => {
+          void navigator.locks.request(sessionLockNameRef.current, async () => {
+            if (!active) { started(); return; }
+            setCleanupAvailable(true);
+            setSessionReady(true);
+            started();
+            await new Promise<void>((resolve) => { release = resolve; });
+          }).catch(failed);
+        });
+      }).catch(() => { if (active) { setCleanupAvailable(false); setSessionReady(true); } });
+    } else setSessionReady(true);
+    return () => { active = false; release?.(); };
   }, []);
 
   useEffect(() => {
-    if (!storageReady || !dirty) return;
+    if (!sessionReady) return;
+    let active = true;
+    collageStorage.getDraft().then((draft) => {
+      if (!active) return;
+      recoveryBlockedRef.current = false;
+      setRecoveryBlocked(false);
+      if (draft) { recoveryRef.current = draft; setRecovery(draft); setLocalSaveStatus("recovery"); }
+    }).catch((cause: unknown) => {
+      if (!active) return;
+      recoveryBlockedRef.current = true;
+      setRecoveryBlocked(true);
+      setLocalSaveStatus("failed");
+      setError(localSaveError(cause));
+    }).finally(() => { if (active) setStorageReady(true); });
+    return () => { active = false; };
+  }, [sessionReady]);
+
+  useEffect(() => {
+    if (!storageReady || recovery || recoveryBlocked) return;
+    const snapshot = composition;
+    const revision = revisionRef.current;
+    setLocalSaveStatus("saving");
     const timer = window.setTimeout(() => {
-      collageStorage.saveDraft(composition).catch(() => setNotice("Could not save the recovery draft. Download a project file to keep your work."));
+      saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
+        if (revision !== revisionRef.current || recoveryRef.current || recoveryBlockedRef.current) return;
+        try {
+          await withDraftLock(async () => {
+            if (revision !== revisionRef.current || recoveryRef.current || recoveryBlockedRef.current) return;
+            await collageStorage.saveDraft(snapshot, volatileAssetsRef.current);
+          });
+          if (revision === revisionRef.current && !recoveryRef.current && !recoveryBlockedRef.current) setLocalSaveStatus("saved");
+        } catch (cause) {
+          if (revision === revisionRef.current) { setLocalSaveStatus("failed"); setError(localSaveError(cause)); }
+        }
+      });
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [composition, dirty, storageReady]);
+  }, [composition, storageReady, recovery, recoveryBlocked, saveRetry, withDraftLock]);
 
-  const assetIdsKey = useMemo(() => [...new Set([composition.background.imageId, ...composition.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))].sort().join("|"), [composition.background.imageId, composition.cells]);
-  const photoIdsKey = photoIdsFor(composition).join("|");
+  const assetIdsKey = useMemo(() => JSON.stringify([...new Set([composition.background.imageId, ...composition.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))].sort()), [composition.background.imageId, composition.cells]);
+  const photoIdsKey = JSON.stringify(photoIdsFor(composition));
   useEffect(() => {
     let cancelled = false;
-    const ids = photoIdsKey ? photoIdsKey.split("|") : [];
+    const ids = JSON.parse(photoIdsKey) as string[];
     Promise.all(ids.map(async (id) => {
       let asset = volatileAssetsRef.current.get(id);
       if (!asset) { try { asset = await collageStorage.getAsset(id); } catch { /* keep the session available */ } }
@@ -243,7 +318,7 @@ export function CollageEditor() {
   useEffect(() => {
     let cancelled = false;
     async function loadUsedImages() {
-      const ids = assetIdsKey ? assetIdsKey.split("|") : [];
+      const ids = JSON.parse(assetIdsKey) as string[];
       const entries = await Promise.all(ids.map(async (id) => {
         let asset = volatileAssetsRef.current.get(id);
         try { asset = await collageStorage.getAsset(id) ?? asset; } catch { /* session copy remains available */ }
@@ -390,6 +465,7 @@ export function CollageEditor() {
   const addImages = useCallback(async (files: FileList | File[], target?: { id: string; assetId: string | null }, preferredEmptyId?: string) => {
     const incoming = Array.from(files);
     if (!incoming.length) return;
+    if (cleanupInProgressRef.current) { setError("Wait until local image cleanup finishes before adding photos."); return; }
     if (addingImagesRef.current) { setError("Wait for the current photos to finish loading."); return; }
     addingImagesRef.current = true;
     const generation = projectGenerationRef.current;
@@ -464,6 +540,9 @@ export function CollageEditor() {
 
   const addBackgroundImage = async (file?: File) => {
     if (!file) return;
+    if (cleanupInProgressRef.current) { setError("Wait until local image cleanup finishes before adding a background."); return; }
+    if (addingBackgroundRef.current) { setError("Wait for the background image to finish loading."); return; }
+    addingBackgroundRef.current = true;
     setBusy("Adding background…");
     setError(null);
     try {
@@ -471,11 +550,10 @@ export function CollageEditor() {
       oneEdit((current) => ({ ...current, background: { ...current.background, type: "image", imageId: asset.id } }));
       setAssetRevision((value) => value + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the background image."); }
-    finally { setBusy(null); }
+    finally { addingBackgroundRef.current = false; setBusy(null); }
   };
 
-  const createProjectFile = async (): Promise<CollageProjectFile> => {
-    const current = compositionRef.current;
+  const createProjectFile = async (current: CollageComposition): Promise<CollageProjectFile> => {
     const ids = projectAssetIds(current);
     const assets: CollageProjectFile["assets"] = [];
     let totalBytes = 0;
@@ -486,14 +564,18 @@ export function CollageEditor() {
       if (totalBytes > MAX_PROJECT_BYTES) throw new Error("This project is too large to package. Remove some images or use smaller source files.");
       assets.push({ id: asset.id, name: asset.name, mimeType: asset.mimeType, width: asset.width, height: asset.height, updatedAt: asset.updatedAt, dataUrl: await blobToDataUrl(asset.blob) });
     }
-    return { kind: "collage-maker-project", version: 1, createdAt: new Date().toISOString(), composition: current, assets };
+    return { kind: "collage-maker-project", version: 2, createdAt: new Date().toISOString(), composition: current, assets };
   };
 
   const downloadProject = async () => {
     setBusy("Packaging project…");
     setError(null);
+    const snapshot = compositionRef.current;
+    const revision = revisionRef.current;
+    const operationId = Symbol("project download");
+    pendingAssetRefs.current.set(operationId, projectAssetIds(snapshot));
     try {
-      const project = await createProjectFile();
+      const project = await createProjectFile(snapshot);
       const blob = new Blob([JSON.stringify(project)], { type: "application/json" });
       if (blob.size > MAX_PROJECT_BYTES * 1.4) throw new Error("The project file is too large to download. Remove some images or use smaller files.");
       const url = URL.createObjectURL(blob);
@@ -502,62 +584,80 @@ export function CollageEditor() {
       link.download = `collage-${new Date().toISOString().slice(0, 10)}.collage`;
       link.click();
       URL.revokeObjectURL(url);
-      dirtyRef.current = false;
-      setDirty(false);
-      await collageStorage.clearDraft().catch(() => undefined);
-      setNotice("Project file downloaded. It includes the original images and can be reopened later.");
+      if (revision === revisionRef.current) { dirtyRef.current = false; setDirty(false); }
+      setNotice(revision === revisionRef.current ? "Project file downloaded with your photos. Your local recovery draft stays in this browser." : "Project file downloaded. Newer edits are not included; download again to keep them.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create the project file."); }
-    finally { setBusy(null); }
+    finally { pendingAssetRefs.current.delete(operationId); setBusy(null); }
   };
 
   const openProject = async (file?: File) => {
     if (!file) return;
-    if (dirtyRef.current && !window.confirm("Open this project and replace your current collage? Download a project file first if you want to keep it.")) return;
-    if (file.size > MAX_PROJECT_BYTES * 1.4) { setError("This project file is too large to open."); return; }
-    setBusy("Opening project…");
+    if (cleanupInProgressRef.current) { setError("Wait until local image cleanup finishes before opening a project."); return; }
+    if (openingProjectRef.current) { setError("Wait for the project to finish opening."); return; }
+    if ((dirtyRef.current || recoveryRef.current) && !window.confirm("Open this project and replace the current collage and recovery draft? Download your current project first if you want a portable copy.")) return;
+    if (file.size > MAX_PROJECT_BYTES * 1.4) { setError("This project file is too large to open. Choose a project smaller than 168 MB."); return; }
+    const startRevision = revisionRef.current;
+    const startGeneration = projectGenerationRef.current;
+    openingProjectRef.current = true;
+    setBusy("Opening project...");
     setError(null);
     try {
       const raw: unknown = JSON.parse(await file.text());
-      if (!validateProject(raw)) throw new Error("This is not a supported Collage Maker project file.");
+      if (!validateProject(raw)) throw new Error("This project is damaged or uses an unsupported version. Open a valid Collage Maker project file.");
       const referencedIds = new Set(projectAssetIds(raw.composition));
       const projectIds = new Set(raw.assets.map((asset) => asset.id));
-      if (referencedIds.size !== projectIds.size || [...referencedIds].some((id) => !projectIds.has(id))) throw new Error("This project is missing one or more images used by the collage.");
+      if (referencedIds.size !== projectIds.size || [...referencedIds].some((id) => !projectIds.has(id))) throw new Error("This project is missing one or more photos. Open a complete project file.");
       let totalBytes = 0;
+      const idMap = new Map<string, string>();
+      const staged: CollageAsset[] = [];
       for (const item of raw.assets) {
         const blob = await dataUrlToBlob(item.dataUrl);
+        if (blob.type.toLowerCase() !== item.mimeType.toLowerCase()) throw new Error("A project image has an invalid file type. Open a complete project file.");
         if (blob.size > MAX_UPLOAD_BYTES) throw new Error("A project image exceeds the 40 MB image limit.");
         totalBytes += blob.size;
         if (totalBytes > MAX_PROJECT_BYTES) throw new Error("The project contains more than 120 MB of source images.");
         const dimensions = await readImage(blob);
         if (dimensions.width > MAX_SOURCE_DIMENSION || dimensions.height > MAX_SOURCE_DIMENSION || dimensions.width * dimensions.height > MAX_SOURCE_PIXELS) throw new Error("A project image has dimensions this browser cannot safely open.");
-        const asset: CollageAsset = { id: item.id, name: item.name, mimeType: item.mimeType, width: dimensions.width, height: dimensions.height, updatedAt: item.updatedAt, blob };
-        volatileAssetsRef.current.set(asset.id, asset);
-        await collageStorage.saveAsset(asset).catch(() => setNotice("Project opened for this session. Browser storage is unavailable, so download a copy before closing."));
+        const id = createAssetId();
+        idMap.set(item.id, id);
+        staged.push({ id, name: item.name, mimeType: item.mimeType, width: dimensions.width, height: dimensions.height, updatedAt: Date.now(), blob });
       }
-      const restored = { ...raw.composition, photoIds: photoIdsFor(raw.composition) };
+      const remap = (id: string | null) => id ? idMap.get(id) ?? null : null;
+      const restored = { ...raw.composition, photoIds: photoIdsFor(raw.composition).map((id) => idMap.get(id)!), background: { ...raw.composition.background, imageId: remap(raw.composition.background.imageId) }, cells: raw.composition.cells.map((cell) => ({ ...cell, assetId: remap(cell.assetId) })) };
+      if ((revisionRef.current !== startRevision || projectGenerationRef.current !== startGeneration) && !window.confirm("The collage changed while the project was opening. Replace the newer changes?")) return;
+      const acceptedRevision = revisionRef.current;
+      const acceptedGeneration = projectGenerationRef.current;
+      let storageFailed = false;
+      for (const asset of staged) {
+        volatileAssetsRef.current.set(asset.id, asset);
+        try { await collageStorage.saveAsset(asset); } catch { storageFailed = true; }
+      }
+      if ((revisionRef.current !== acceptedRevision || projectGenerationRef.current !== acceptedGeneration) && !window.confirm("The collage changed while photos were being saved. Replace the newer changes?")) return;
       projectGenerationRef.current += 1;
-      setComposition(restored);
-      compositionRef.current = restored;
+      recoveryRef.current = null;
+      setRecovery(null);
+      setCurrent(restored, false);
       dirtyRef.current = false;
       setDirty(false);
       pastRef.current = [];
       futureRef.current = [];
       endEdit();
       updateHistoryButtons();
-      setSelectedId(raw.composition.cells[0]?.id ?? null);
+      setSelectedId(restored.cells[0]?.id ?? null);
       setPanel("layout");
       setAssetRevision((value) => value + 1);
-      setRecovery(null);
-      await collageStorage.clearDraft().catch(() => undefined);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open this project file."); }
-    finally { setBusy(null); }
+      if (storageFailed) setNotice("Project opened for this session. Local storage failed; download a project file to keep your work.");
+    } catch (cause) { setError(cause instanceof SyntaxError ? "This project file is not valid. Choose a Collage Maker project file." : cause instanceof Error ? cause.message : "Could not open this project file."); }
+    finally { openingProjectRef.current = false; setBusy(null); }
   };
 
   const exportImage = async (format: "png" | "jpeg") => {
     setBusy("Preparing export…");
     setError(null);
+    const current = compositionRef.current;
+    const operationId = Symbol("image export");
+    pendingAssetRefs.current.set(operationId, projectAssetIds(current));
     try {
-      const current = compositionRef.current;
       if (current.canvas.width > MAX_CANVAS_DIMENSION || current.canvas.height > MAX_CANVAS_DIMENSION || current.canvas.width * current.canvas.height > MAX_CANVAS_PIXELS) throw new Error("The export dimensions are too large. Choose a smaller canvas size.");
       const exportImages = new Map(images);
       const requiredIds = [...new Set([current.background.imageId, ...current.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))];
@@ -577,7 +677,7 @@ export function CollageEditor() {
       link.click();
       URL.revokeObjectURL(url);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not export this collage."); }
-    finally { setBusy(null); }
+    finally { pendingAssetRefs.current.delete(operationId); setBusy(null); }
   };
 
   const canvasPoint = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -758,14 +858,81 @@ export function CollageEditor() {
     return true;
   };
 
-  const restoreRecovery = () => {
-    if (!recovery) return;
-    projectGenerationRef.current += 1;
-    setCurrent({ ...recovery, photoIds: photoIdsFor(recovery) });
-    setSelectedId(recovery.cells[0]?.id ?? null);
-    setRecovery(null);
-    setPanel("layout");
-    setAssetRevision((value) => value + 1);
+  const restoreRecovery = async () => {
+    const draft = recoveryRef.current;
+    if (!draft) return;
+    if (dirtyRef.current && !window.confirm("Restore the local draft and replace the current collage? You can undo the restore.")) return;
+    const revision = revisionRef.current;
+    const operationId = Symbol("recovery");
+    pendingAssetRefs.current.set(operationId, projectAssetIds(draft.composition));
+    setBusy("Checking recovery draft...");
+    setError(null);
+    try {
+      for (const id of projectAssetIds(draft.composition)) {
+        const asset = await collageStorage.getAsset(id);
+        if (!asset?.blob) throw new Error("A photo in the recovery draft is missing. Open a project file containing it; your current collage is unchanged.");
+        await readImage(asset.blob);
+      }
+      if (recoveryRef.current !== draft) return;
+      if (revision !== revisionRef.current && !window.confirm("The collage changed while the draft was loading. Restore the draft and replace those changes? You can undo this.")) return;
+      projectGenerationRef.current += 1;
+      oneEdit(() => ({ ...draft.composition, photoIds: photoIdsFor(draft.composition) }));
+      setSelectedId(draft.composition.cells[0]?.id ?? null);
+      recoveryRef.current = null;
+      setRecovery(null);
+      setPanel("layout");
+      setAssetRevision((value) => value + 1);
+      setNotice("Recovery draft restored. Save a project file for a portable copy.");
+    } catch (cause) { setError(cause instanceof Error ? `Could not restore the draft: ${cause.message}` : "Could not restore the draft. Your current collage is unchanged."); }
+    finally { pendingAssetRefs.current.delete(operationId); setBusy(null); }
+  };
+
+  const discardRecovery = async () => {
+    if (recoveryBlockedRef.current && !window.confirm("Delete the unreadable local recovery draft? This cannot be undone. Your current collage will stay open.")) return;
+    setBusy("Discarding local draft...");
+    try {
+      await saveQueueRef.current;
+      await withDraftLock(() => collageStorage.clearDraft());
+      recoveryRef.current = null;
+      recoveryBlockedRef.current = false;
+      setRecovery(null);
+      setRecoveryBlocked(false);
+      setSaveRetry((value) => value + 1);
+      setNotice("Local recovery draft discarded. Your current collage is still open.");
+    } catch (cause) { setError(localSaveError(cause)); }
+    finally { setBusy(null); }
+  };
+
+  const retryLocalSave = async () => {
+    if (!recoveryBlockedRef.current) { setSaveRetry((value) => value + 1); return; }
+    try {
+      const draft = await collageStorage.getDraft();
+      recoveryBlockedRef.current = false;
+      setRecoveryBlocked(false);
+      if (draft) { recoveryRef.current = draft; setRecovery(draft); setLocalSaveStatus("recovery"); }
+      else setSaveRetry((value) => value + 1);
+      setError(null);
+    } catch (cause) { setError(localSaveError(cause)); }
+  };
+
+  const cleanupLocalImages = async () => {
+    if (!cleanupAvailable || !navigator.locks || busy || addingImagesRef.current || addingBackgroundRef.current || openingProjectRef.current || cleanupInProgressRef.current) return;
+    cleanupInProgressRef.current = true;
+    setBusy("Cleaning local images...");
+    try {
+      await saveQueueRef.current;
+      await navigator.locks.request("collage-maker-startup", async () => {
+        const locks = await navigator.locks.query();
+        if ((locks.held ?? []).some((lock) => lock.name.startsWith("collage-maker-session:") && lock.name !== sessionLockNameRef.current)) throw new Error("Close other Collage Maker tabs before cleaning local images.");
+        const keep = new Set(projectAssetIds(compositionRef.current));
+        for (const entry of [...pastRef.current, ...futureRef.current]) projectAssetIds(entry.composition).forEach((id) => keep.add(id));
+        if (recoveryRef.current) projectAssetIds(recoveryRef.current.composition).forEach((id) => keep.add(id));
+        for (const ids of pendingAssetRefs.current.values()) ids.forEach((id) => keep.add(id));
+        const count = await collageStorage.cleanupUnused([...keep]);
+        setNotice(`Removed ${count} unused local image(s). Recent images and any used by the draft or undo history were kept.`);
+      });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not clean local images. Your collage is unchanged."); }
+    finally { cleanupInProgressRef.current = false; setBusy(null); }
   };
 
   const renderLayoutControls = () => (
@@ -797,6 +964,7 @@ export function CollageEditor() {
       <RangeField label="Canvas corner radius" value={composition.canvas.radius} min={0} max={120} format={(value) => `${Math.round(value)} px`} onChange={(radius) => edit((current) => ({ ...current, canvas: { ...current.canvas, radius } }))} onStart={beginEdit} onEnd={endEdit} />
       <div className="space-y-2"><Button variant="outline" className="w-full" onClick={() => fileImagesRef.current?.click()}><ImagePlus /> Add images</Button><p className="text-center text-[11px] text-muted-foreground">{composition.cells.filter((cell) => cell.assetId).length} of {composition.cells.length} cells filled</p></div>
       <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={resetCollage}><RotateCcw /> Reset collage</Button>
+      <div className="space-y-2 border-t border-border pt-4"><Button variant="outline" size="sm" className="w-full" disabled={!cleanupAvailable || Boolean(busy)} onClick={() => void cleanupLocalImages()}>Clean up unused local images</Button><p className="text-xs text-muted-foreground">{cleanupAvailable ? "Keeps photos in the draft, library, and undo history. Close other Collage Maker tabs first." : "Cleanup is unavailable in this browser; your local images are kept."}</p></div>
     </div>
   );
 
@@ -839,16 +1007,18 @@ export function CollageEditor() {
   };
 
   const guardHome = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (dirtyRef.current && !window.confirm("You have unsaved changes. Leave the editor? Download a project file to keep a portable copy.")) event.preventDefault();
+    if (dirtyRef.current && !window.confirm("Changes were made since the last project download. Leave the editor? Download a project file for a portable copy.")) event.preventDefault();
   };
 
   return <main className="min-h-screen bg-background">
     <div className="flex min-h-screen flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 px-3 py-2.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2"><Link href="/" onClick={guardHome} aria-label="Back to tools" className="rounded-[var(--radius-control)] p-2 text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link><ToolBrandMark /><div className="min-w-0"><h1 className="truncate text-sm font-semibold">Collage Maker</h1><p className="hidden text-[11px] text-muted-foreground sm:block">{composition.canvas.width} × {composition.canvas.height} px{dirty ? " · Unsaved changes" : ""}</p></div></div>
+        <div className="flex min-w-0 items-center gap-2"><Link href="/" onClick={guardHome} aria-label="Back to tools" className="rounded-[var(--radius-control)] p-2 text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"><ArrowLeft className="size-4" /></Link><ToolBrandMark /><div className="min-w-0"><h1 className="truncate text-sm font-semibold">Collage Maker</h1><p className="hidden text-[11px] text-muted-foreground sm:block">{composition.canvas.width} × {composition.canvas.height} px{dirty ? " · Changes since download" : ""}</p></div></div>
         <div className="flex items-center gap-1 sm:gap-2"><Button size="icon-sm" variant="ghost" aria-label="Undo" title="Undo (Ctrl/Cmd+Z)" disabled={!canUndo || Boolean(busy)} onClick={undo}><Undo2 /></Button><Button size="icon-sm" variant="ghost" aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled={!canRedo || Boolean(busy)} onClick={redo}><Redo2 /></Button><span className="mx-1 hidden h-6 w-px bg-border sm:block" /><Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={() => fileProjectRef.current?.click()}><FileUp /> Open</Button><Button size="sm" variant="outline" className="hidden sm:inline-flex" onClick={() => void downloadProject()} disabled={Boolean(busy)}><Download /> Save project</Button><Button size="icon-sm" variant="ghost" aria-label="Save project" title="Save project" className="sm:hidden" disabled={Boolean(busy)} onClick={() => void downloadProject()}><Download /></Button><Button size="sm" variant={preview ? "secondary" : "outline"} onClick={() => setPreview(!preview)}><Eye className="sm:mr-1" /><span className="hidden sm:inline">{preview ? "Edit" : "Preview"}</span></Button><div className="relative"><select aria-label="Export image" disabled={Boolean(busy)} onChange={(event) => { if (event.target.value) void exportImage(event.target.value as "png" | "jpeg"); event.currentTarget.value = ""; }} className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"><option value="">Export</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select><Button size="sm" disabled={Boolean(busy)}><ArrowDownToLine className="sm:mr-1" /><span className="hidden sm:inline">Export</span><ChevronDown className="ml-1 size-3" /></Button></div><Button size="icon-sm" variant="ghost" aria-label="Open project" title="Open project" className="sm:hidden" onClick={() => fileProjectRef.current?.click()}><FileUp /></Button></div>
       </div>
-      {recovery && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-4 py-2 text-xs"><span>A saved recovery draft is available from your last visit.</span><div className="flex gap-2"><Button size="sm" variant="secondary" onClick={restoreRecovery}>Restore draft</Button><Button size="sm" variant="ghost" onClick={() => { setRecovery(null); void collageStorage.clearDraft(); }}>Discard</Button></div></div>}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-xs text-muted-foreground"><span role="status">{localSaveStatus === "loading" ? "Checking local storage" : localSaveStatus === "saving" ? "Saving locally" : localSaveStatus === "saved" ? "Saved locally" : localSaveStatus === "recovery" ? "Recovery draft awaiting your choice" : "Could not save locally"}. Local recovery stays in this browser; download a project file for a portable copy.</span>{localSaveStatus === "failed" && <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void retryLocalSave()}>Retry</Button>}</div>
+      {recovery && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-4 py-2 text-xs"><span>Recovery draft from {new Date(recovery.updatedAt).toLocaleString()}. Restore it or discard it to continue saving locally.</span><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void restoreRecovery()}>Restore draft</Button><Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => void discardRecovery()}>Discard draft</Button></div></div>}
+      {recoveryBlocked && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/25 bg-destructive/5 px-4 py-2 text-xs"><span>The local draft could not be read. Retry, or discard it to start a new local draft.</span><Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void discardRecovery()}>Discard local draft</Button></div>}
       {error && <div role="alert" className="flex items-start justify-between gap-3 border-b border-destructive/25 bg-destructive/5 px-4 py-2 text-xs text-destructive"><span>{error}</span><Button size="icon-sm" variant="ghost" aria-label="Dismiss error" onClick={() => setError(null)}><X /></Button></div>}
       {notice && <div role="status" className="flex items-start justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2 text-xs text-muted-foreground"><span>{notice}</span><Button size="icon-sm" variant="ghost" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X /></Button></div>}
       <div className="grid flex-1 md:grid-cols-[minmax(0,1fr)_360px]">

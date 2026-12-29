@@ -59,7 +59,7 @@ export type CollageComposition = {
 
 export type CollageProjectFile = {
   kind: "collage-maker-project";
-  version: 1;
+  version: 1 | 2;
   createdAt: string;
   composition: CollageComposition;
   assets: Array<Omit<CollageAsset, "blob"> & { dataUrl: string }>;
@@ -170,11 +170,11 @@ export function validateComposition(value: unknown): value is CollageComposition
     Array.isArray(data.cells) && data.cells.length > 0 && data.cells.length <= MAX_CELLS && data.cells.every((cell) =>
       Boolean(cell && typeof cell === "object") && typeof cell.id === "string" && cell.id.length > 0 && cell.id.length <= 80 && id(cell.assetId) &&
       num(cell.x, -MAX_CANVAS_DIMENSION * 2, MAX_CANVAS_DIMENSION * 3) && num(cell.y, -MAX_CANVAS_DIMENSION * 2, MAX_CANVAS_DIMENSION * 3) && num(cell.width, 24, MAX_CANVAS_DIMENSION * 2) && num(cell.height, 24, MAX_CANVAS_DIMENSION * 2) && num(cell.rotation, -360, 360) &&
-      ["rectangle", "rounded", "circle", "diamond"].includes(cell.shape) && num(cell.cornerRadius, 0, 2000) && ["cover", "contain"].includes(cell.fit) && num(cell.cropZoom, 0.25, 5) && num(cell.cropX, -300, 300) && num(cell.cropY, -300, 300) && num(cell.opacity, 0, 100) && num(cell.borderWidth, 0, 100) && color(cell.borderColor));
+      ["rectangle", "rounded", "circle", "diamond"].includes(cell.shape) && num(cell.cornerRadius, 0, 2000) && ["cover", "contain"].includes(cell.fit) && num(cell.cropZoom, 0.25, 5) && num(cell.cropX, -300, 300) && num(cell.cropY, -300, 300) && num(cell.opacity, 0, 100) && num(cell.borderWidth, 0, 100) && color(cell.borderColor)) && photoIdsFor(data).length <= MAX_PHOTOS;
 }
 
 export function validateProject(value: unknown): value is CollageProjectFile {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const project = value as CollageProjectFile;
-  return project.kind === "collage-maker-project" && project.version === 1 && typeof project.createdAt === "string" && validateComposition(project.composition) && Array.isArray(project.assets) && project.assets.length <= MAX_PHOTOS + 1 && project.assets.every((asset) => Boolean(asset && typeof asset === "object") && typeof asset.id === "string" && typeof asset.name === "string" && typeof asset.mimeType === "string" && /^image\/(png|jpeg|webp)$/i.test(asset.mimeType) && typeof asset.dataUrl === "string" && asset.dataUrl.length <= MAX_PROJECT_BYTES * 1.4) && new Set(project.assets.map((asset) => asset.id)).size === project.assets.length;
+  return project.kind === "collage-maker-project" && (project.version === 1 || project.version === 2) && typeof project.createdAt === "string" && validateComposition(project.composition) && Array.isArray(project.assets) && project.assets.length <= MAX_PHOTOS + 1 && project.assets.every((asset) => Boolean(asset && typeof asset === "object") && typeof asset.id === "string" && typeof asset.name === "string" && typeof asset.mimeType === "string" && /^image\/(png|jpeg|webp)$/i.test(asset.mimeType) && typeof asset.dataUrl === "string" && asset.dataUrl.length <= MAX_PROJECT_BYTES * 1.4) && new Set(project.assets.map((asset) => asset.id)).size === project.assets.length;
 }
