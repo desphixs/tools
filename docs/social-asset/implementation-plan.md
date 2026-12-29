@@ -20,6 +20,8 @@ The current exporter has four placements and a four-output limit. Device Mockups
 
 ## 2. Build a scalable mockup library
 
+**Implementation status:** the catalog now includes 16 curated scenes, including a two-screen scene that repeats the same screenshot and crop. The manifest, catalog validation, calibration tools, filters, and browser-local custom scenes are in place. Scene geometry, asset checks, accessibility, performance, and export review remain unverified until the final section. Custom scenes are stored only in the current browser and are not embedded in project files; independent content per screen is not yet supported.
+
 - [ ] Define a versioned template manifest with stable IDs, device category, orientation, scene dimensions, screen geometry, aspect ratio, optional masks and overlays, thumbnail, descriptive tags, and asset provenance and usage rights. Validate missing assets, invalid geometry, dimensions, and duplicate IDs.
 - [ ] Create an internal authoring and calibration workflow: import scene and assets, set screen corners by pointer and keyboard, zoom and nudge precisely, preview test patterns and real screenshots, and export or save a validated manifest. Include a visual checklist before publishing a template.
 - [ ] Grow the curated library in stages toward roughly 15–20 quality scenes: phones, tablets, laptops, monitors, portrait and landscape screens, front-on and angled views, light and dark settings, and selected multi-device compositions. Add multi-screen support to the model and renderer before offering those scenes.
