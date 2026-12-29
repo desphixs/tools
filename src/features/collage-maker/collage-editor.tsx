@@ -20,6 +20,7 @@ import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob } from "./s
 import { hitTestCell, renderComposition, type LoadedImage } from "./render";
 
 type EditPanel = "layout" | "cell" | "background";
+type HistoryEntry = { composition: CollageComposition; selectedId: string | null };
 type CanvasDrag = {
   pointerId: number; cellId: string; startX: number; startY: number;
   initial: CollageCell; mode: "move" | "resize" | "crop"; started: boolean;
@@ -94,15 +95,20 @@ export function CollageEditor() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<CanvasDrag | null>(null);
   const transactionRef = useRef(false);
-  const pastRef = useRef<CollageComposition[]>([]);
-  const futureRef = useRef<CollageComposition[]>([]);
+  const pastRef = useRef<HistoryEntry[]>([]);
+  const futureRef = useRef<HistoryEntry[]>([]);
   const volatileAssetsRef = useRef(new Map<string, CollageAsset>());
   const fileImagesRef = useRef<HTMLInputElement>(null);
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<Map<string, LoadedImage>>(new Map());
   const [assetRevision, setAssetRevision] = useState(0);
-  const [selectedId, setSelectedId] = useState<string | null>(composition.cells[0]?.id ?? null);
+  const [selectedId, setSelectedIdState] = useState<string | null>(composition.cells[0]?.id ?? null);
+  const selectedIdRef = useRef(selectedId);
+  const setSelectedId = useCallback((id: string | null) => {
+    selectedIdRef.current = id;
+    setSelectedIdState(id);
+  }, []);
   const [panel, setPanel] = useState<EditPanel>("layout");
   const [cropMode, setCropMode] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -132,7 +138,7 @@ export function CollageEditor() {
   const beginEdit = useCallback(() => {
     if (transactionRef.current) return;
     transactionRef.current = true;
-    pastRef.current = [...pastRef.current.slice(-79), compositionRef.current];
+    pastRef.current = [...pastRef.current.slice(-79), { composition: compositionRef.current, selectedId: selectedIdRef.current }];
     futureRef.current = [];
     updateHistoryButtons();
   }, [updateHistoryButtons]);
@@ -154,19 +160,21 @@ export function CollageEditor() {
     endEdit();
     const previous = pastRef.current.pop();
     if (!previous) return;
-    futureRef.current = [...futureRef.current, compositionRef.current];
-    setCurrent(previous);
+    futureRef.current = [...futureRef.current, { composition: compositionRef.current, selectedId: selectedIdRef.current }];
+    setCurrent(previous.composition);
+    setSelectedId(previous.selectedId);
     updateHistoryButtons();
-  }, [endEdit, setCurrent, updateHistoryButtons]);
+  }, [endEdit, setCurrent, setSelectedId, updateHistoryButtons]);
 
   const redo = useCallback(() => {
     endEdit();
     const next = futureRef.current.pop();
     if (!next) return;
-    pastRef.current = [...pastRef.current, compositionRef.current];
-    setCurrent(next);
+    pastRef.current = [...pastRef.current, { composition: compositionRef.current, selectedId: selectedIdRef.current }];
+    setCurrent(next.composition);
+    setSelectedId(next.selectedId);
     updateHistoryButtons();
-  }, [endEdit, setCurrent, updateHistoryButtons]);
+  }, [endEdit, setCurrent, setSelectedId, updateHistoryButtons]);
 
   useEffect(() => { compositionRef.current = composition; }, [composition]);
 
@@ -257,7 +265,9 @@ export function CollageEditor() {
 
   const patchCell = (patch: Partial<CollageCell>) => {
     if (!selectedId) return;
-    edit((current) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, ...patch } : cell) }));
+    const transform = (current: CollageComposition) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, ...patch } : cell) });
+    if (transactionRef.current) edit(transform);
+    else oneEdit(transform);
   };
 
   const patchLayout = (patch: Partial<CollageComposition["layout"]>) => {
