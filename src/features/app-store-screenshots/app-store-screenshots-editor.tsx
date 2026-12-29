@@ -9,6 +9,7 @@ import { GalleryCanvas } from "./components/gallery-canvas";
 import { LayoutPicker } from "./components/layout-picker";
 import { ScreenStrip } from "./components/screen-strip";
 import { GalleryOverview } from "./components/gallery-overview";
+import { ExportReview } from "./components/export-review";
 import {
   ArrowLeft, ArrowRight, ChevronDown, Download, Eye, FolderOpen,
   ImagePlus, LoaderCircle, Redo2, RotateCcw, Trash2, Undo2, Upload, X,
@@ -121,6 +122,7 @@ export function AppStoreScreenshotsEditor() {
   const [overflow, setOverflow] = useState(false);
   const [showSafeArea, setShowSafeArea] = useState(false);
   const [presentation, setPresentation] = useState(false);
+  const [exportReview, setExportReview] = useState<"current" | "set" | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [presentationIndex, setPresentationIndex] = useState(0);
   const projectRef = useRef(project);
@@ -133,6 +135,8 @@ export function AppStoreScreenshotsEditor() {
   const projectInputRef = useRef<HTMLInputElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const previewHeadingRef = useRef<HTMLDivElement>(null);
+  const presentationRef = useRef<HTMLDivElement>(null);
+  const presentationCloseRef = useRef<HTMLButtonElement>(null);
   const draggedId = useRef<string | null>(null);
   const transformStartProject = useRef<GalleryProject | null>(null);
   const editGroup = useRef<{ input: HTMLInputElement; started: boolean } | null>(null);
@@ -245,6 +249,7 @@ export function AppStoreScreenshotsEditor() {
   const selectedIndex = Math.max(0, project.screens.findIndex((screen) => screen.id === selectedId));
   const selected = project.screens[selectedIndex];
   const selectedAsset = selected ? assets[selected.assetId] : undefined;
+  const imageUrls = useMemo(() => Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, asset.url])), [assets]);
   const selectedElementGeometry = selectedElement ? renderedElements.find((element) => element.type === selectedElement) : undefined;
   const selectedStyle = selected ? { ...project.style, ...selected.overrides } : project.style;
   const selectedElementName = selectedElement ? ({ headline: "Headline", subtitle: "Subtitle", device: project.family === "iphone" ? "Phone frame" : "Tablet frame", screenshot: "Screenshot image" } satisfies Record<GalleryElement, string>)[selectedElement] : "";
@@ -486,12 +491,19 @@ export function AppStoreScreenshotsEditor() {
   const openPresentation = (index = selectedIndex) => { if (!project.screens.length) return; setPresentationIndex(index); setPresentation(true); };
   useEffect(() => {
     if (!presentation) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    presentationCloseRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setPresentation(false);
       if (event.key === "ArrowRight") setPresentationIndex((index) => Math.min(projectRef.current.screens.length - 1, index + 1));
       if (event.key === "ArrowLeft") setPresentationIndex((index) => Math.max(0, index - 1));
+      if (event.key === "Tab") {
+        const buttons = Array.from(presentationRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []);
+        if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons[buttons.length - 1]?.focus(); }
+        else if (!event.shiftKey && document.activeElement === buttons[buttons.length - 1]) { event.preventDefault(); buttons[0]?.focus(); }
+      }
     };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey); return () => { window.removeEventListener("keydown", onKey); if (previous?.isConnected) previous.focus(); };
   }, [presentation]);
 
   const outputName = (index: number) => `${String(index + 1).padStart(2, "0")}-${safeBase(project.name)}-${project.specId}-${project.orientation}.${project.format === "jpeg" ? "jpg" : "png"}`;
@@ -760,7 +772,7 @@ export function AppStoreScreenshotsEditor() {
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open backup</Button>
             <Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save backup</Button>
-            <Button size="sm" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}><Download data-icon="inline-start" /> Download set</Button>
+            <Button size="sm" onClick={() => setExportReview("set")} disabled={!project.screens.length || !!busy || recoveryPending}><Download data-icon="inline-start" /> Download set</Button>
           </div>
         </div>
 
@@ -887,7 +899,7 @@ export function AppStoreScreenshotsEditor() {
                   <Field label="File format"><select className={selectClass} value={project.format} onChange={(event) => commit((current) => ({ ...current, format: event.target.value as ExportFormat }))}><option value="png">PNG</option><option value="jpeg">JPEG</option></select></Field>
                   {project.format === "jpeg" && <Field label="JPEG quality" hint={`${Math.round(project.quality * 100)}%`}><input aria-label="JPEG quality" type="range" min={0.6} max={1} step={0.01} value={project.quality} onChange={(event) => commit((current) => ({ ...current, quality: Number(event.target.value) }))} className="h-5 w-full accent-primary" /></Field>}
                   <p className="text-[11px] leading-relaxed text-muted-foreground">Apple accepts opaque PNG and JPEG screenshots. Exports use the exact catalog dimensions; this tool cannot guarantee App Store approval.</p>
-                  <Button variant="outline" className="w-full" onClick={() => void exportOne()} disabled={!selected || !!busy}><Download data-icon="inline-start" /> Download current screen</Button>
+                  <Button variant="outline" className="w-full" onClick={() => setExportReview("current")} disabled={!selected || !!busy}><Download data-icon="inline-start" /> Download current screen</Button>
                 </div>
               </CardContent>
             </Card>
@@ -912,17 +924,18 @@ export function AppStoreScreenshotsEditor() {
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-control)] backdrop-blur lg:hidden">
-      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={overviewOpen ? closeOverview : showInspector} disabled={!!busy || recoveryPending}>{overviewOpen ? "Back to editor" : "Edit design"}</Button> : <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 min-w-0 flex-1" onClick={() => void exportSet()} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
+      <div className="mx-auto flex max-w-xl gap-2">{project.screens.length ? <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={overviewOpen ? closeOverview : showInspector} disabled={!!busy || recoveryPending}>{overviewOpen ? "Back to editor" : "Edit design"}</Button> : <Button variant="outline" className="min-h-11 min-w-0 flex-1" onClick={() => fileInputRef.current?.click()} disabled={!ready || !!busy || recoveryPending}><ImagePlus data-icon="inline-start" /> Add screenshots</Button>}<Button className="min-h-11 min-w-0 flex-1" onClick={() => setExportReview("set")} disabled={!project.screens.length || !!busy || recoveryPending}>{busy ? <LoaderCircle className="animate-spin" /> : <Download data-icon="inline-start" />} Download set</Button></div>
       </div>
 
-      {presentation && selected && <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label="Screenshot set presentation">
-        <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6"><div><p className="text-sm font-medium">{project.name}</p><p className="text-xs text-muted-foreground">Screen {presentationIndex + 1} of {project.screens.length} · {output.width} × {output.height}</p></div><Button variant="outline" onClick={() => setPresentation(false)}><X data-icon="inline-start" /> Close</Button></div>
+      {exportReview && <ExportReview project={project} urls={imageUrls} selectedId={selected?.id ?? null} mode={exportReview} onClose={() => setExportReview(null)} onEdit={(id) => { setExportReview(null); setOverviewOpen(false); selectScreen(id); setTab("screenshot"); setInspectorOpen(true); window.requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ block: "start" })); }} onDownload={() => { const mode = exportReview; setExportReview(null); if (mode === "set") void exportSet(); else void exportOne(); }} />}
+      {presentation && selected && <div ref={presentationRef} className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label="Screenshot set presentation">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6"><div><p className="text-sm font-medium">{project.name}</p><p className="text-xs text-muted-foreground" aria-live="polite">Screen {presentationIndex + 1} of {project.screens.length} · {output.width} × {output.height}</p></div><Button ref={presentationCloseRef} variant="outline" onClick={() => setPresentation(false)}><X data-icon="inline-start" /> Close</Button></div>
         <div className="flex min-h-0 flex-1 items-center justify-center gap-3 overflow-hidden p-4 sm:gap-8 sm:p-8">
           <Button variant="outline" size="icon" aria-label="Previous screen" disabled={presentationIndex === 0} onClick={() => setPresentationIndex((index) => Math.max(0, index - 1))}><ArrowLeft /></Button>
-          <div className="flex min-h-0 flex-1 items-center justify-center"><GalleryCanvas key={project.screens[presentationIndex]?.id} project={project} screen={project.screens[presentationIndex]} sourceUrl={assets[project.screens[presentationIndex]?.assetId]?.url} backgroundUrl={project.style.backgroundAssetId ? assets[project.style.backgroundAssetId]?.url : undefined} showSafeArea={showSafeArea} onOverflow={setOverflow} /></div>
+          <div className="flex min-h-0 flex-1 items-center justify-center"><GalleryCanvas key={project.screens[presentationIndex]?.id} project={project} screen={project.screens[presentationIndex]} sourceUrl={assets[project.screens[presentationIndex]?.assetId]?.url} backgroundUrl={project.style.backgroundAssetId ? assets[project.style.backgroundAssetId]?.url : undefined} showSafeArea={showSafeArea} onOverflow={() => {}} /></div>
           <Button variant="outline" size="icon" aria-label="Next screen" disabled={presentationIndex === project.screens.length - 1} onClick={() => setPresentationIndex((index) => Math.min(project.screens.length - 1, index + 1))}><ArrowRight /></Button>
         </div>
-        <div className="flex justify-center gap-1 border-t border-border p-3" role="list" aria-label="Presentation screens">{project.screens.map((screen, index) => <button key={screen.id} type="button" aria-label={`Show screen ${index + 1}`} aria-current={index === presentationIndex ? "step" : undefined} onClick={() => setPresentationIndex(index)} className={`size-2 rounded-full focus-visible:outline-2 focus-visible:outline-ring ${index === presentationIndex ? "bg-primary" : "bg-muted-foreground/35"}`} />)}</div>
+        <div className="flex flex-wrap justify-center border-t border-border p-1" role="group" aria-label="Presentation screens">{project.screens.map((screen, index) => <button key={screen.id} type="button" aria-label={`Show screen ${index + 1}`} aria-current={index === presentationIndex ? "step" : undefined} onClick={() => setPresentationIndex(index)} className="flex size-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"><span aria-hidden="true" className={`size-2 rounded-full ${index === presentationIndex ? "bg-primary" : "bg-muted-foreground/45"}`} /></button>)}</div>
       </div>}
     </div>
   );
