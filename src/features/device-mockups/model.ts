@@ -8,6 +8,9 @@ export type MockupTemplate = {
   version: number;
   name: string;
   category: MockupCategory;
+  orientation: "portrait" | "landscape";
+  tags: string[];
+  license: string;
   description: string;
   previewSrc: string;
   sceneSrc: string;

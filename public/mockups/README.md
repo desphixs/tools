@@ -2,6 +2,14 @@
 
 These two initial scene images were generated specifically for this application with OpenAI ImageGen on 2026-11-23. They were not sourced from third-party mockup sites. The generated originals contained blank screens; the repo copies are compressed WebP scenes and smaller WebP previews.
 
+The following scenes were generated for this application with OpenAI ImageGen on 2026-12-29, with blank screens for user content. They were not sourced from third-party mockup libraries. Their generated outputs are intended for inclusion in the application and user exports under the applicable OpenAI output terms; no attribution is required by the application. Repo copies are compressed WebP assets.
+
+| Template | Source prompt summary |
+| --- | --- |
+| `phone-hand-01` | Unbranded portrait phone held in a bright interior, front-facing blank screen. |
+| `tablet-desk-01` | Unbranded landscape tablet on a warm desk, front-facing blank screen. |
+| `laptop-dark-01` | Unbranded angled dark laptop in a moody workspace, blank screen. |
+
 | Template | Scene | Preview | Display corners (normalized) |
 | --- | --- | --- | --- |
 | `laptop-desk-01` | `laptop-desk-01/scene.webp` | `laptop-desk-01/preview.webp` | `(0.2194, 0.1387)`, `(0.7773, 0.1387)`, `(0.7773, 0.6338)`, `(0.2194, 0.6338)` |

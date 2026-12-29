@@ -182,9 +182,10 @@ export function DeviceMockupsEditor() {
   const historyGroupRef = useRef<EditorSnapshot | null>(null);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
 
-  const selectedTemplate = templates.find((template) => template.id === composition.templateId) ?? null;
+  const selectedTemplate = templates.find((template) => template.id === composition.templateId && template.version === composition.templateVersion) ?? null;
   const availableCategories = getMockupCategories(templates);
-  const filteredTemplates = templates.filter((template) => categoryFilter === "all" || template.category === categoryFilter);
+  const latestTemplates = templates.filter((template) => !templates.some((other) => other.id === template.id && other.version > template.version));
+  const filteredTemplates = latestTemplates.filter((template) => categoryFilter === "all" || template.category === categoryFilter);
 
   const setSavedState = useCallback((next: MockupComposition, nextAsset: MockupAsset | null, markDirty: boolean) => {
     compositionRef.current = next;
@@ -353,7 +354,7 @@ export function DeviceMockupsEditor() {
         if (foreground && (foreground.width !== image.width || foreground.height !== image.height)) throw new Error("Foreground dimensions must match the scene.");
         setSceneImage(image);
         setSceneLayers({ screenMask, foreground });
-        setSceneTemplateId(selectedTemplate.id);
+        setSceneTemplateId(`${selectedTemplate.id}@${selectedTemplate.version}`);
       })
       .catch(() => {
         if (!active) return;
@@ -361,7 +362,7 @@ export function DeviceMockupsEditor() {
         setError("This mockup scene or one of its layers could not be loaded.");
       });
     return () => { active = false; };
-  }, [selectedTemplate?.id]);
+  }, [selectedTemplate?.id, selectedTemplate?.version]);
 
   useEffect(() => {
     if (!asset) {
@@ -394,7 +395,7 @@ export function DeviceMockupsEditor() {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !selectedTemplate || !sceneImage || sceneTemplateId !== selectedTemplate.id ||
+    if (!canvas || !selectedTemplate || !sceneImage || sceneTemplateId !== `${selectedTemplate.id}@${selectedTemplate.version}` ||
       sceneImage.width !== selectedTemplate.sceneWidth || sceneImage.height !== selectedTemplate.sceneHeight ||
       (asset && (!screenshotImage || screenshotAssetId !== asset.id))) return;
     try {
@@ -505,9 +506,9 @@ export function DeviceMockupsEditor() {
 
   const restoreDraft = () => {
     if (!recovery) return;
-    const template = recovery.composition.templateId ? templates.find((item) => item.id === recovery.composition.templateId) : null;
+    const template = recovery.composition.templateId ? templates.find((item) => item.id === recovery.composition.templateId && item.version === recovery.composition.templateVersion) : null;
     if (!template || template.version !== recovery.composition.templateVersion) {
-      setNotice("That draft uses a mockup that is no longer available. Choose a current mockup or open a downloaded project.");
+      setNotice("That draft uses an unavailable mockup version. Restore that catalog version and its assets, or open another project.");
       setRecovery(null);
       return;
     }
@@ -578,9 +579,9 @@ export function DeviceMockupsEditor() {
     try {
       const raw: unknown = JSON.parse(await file.text());
       if (!validateProjectFile(raw)) throw new Error("This is not a valid Device Mockups project file.");
-      const template = raw.composition.templateId ? await getMockupTemplate(raw.composition.templateId) : null;
+      const template = raw.composition.templateId ? await getMockupTemplate(raw.composition.templateId, raw.composition.templateVersion ?? undefined) : null;
       if (!template || template.version !== raw.composition.templateVersion) {
-        throw new Error("This project uses a mockup that is not available in this version of the app.");
+        throw new Error("This project uses a mockup version that is unavailable. Restore that version of the catalog and its assets, then reopen the project.");
       }
       let restoredAsset: MockupAsset | null = null;
       if (raw.asset) {
@@ -615,7 +616,7 @@ export function DeviceMockupsEditor() {
   };
 
   const exportImage = async () => {
-    if (!selectedTemplate || !sceneImage || sceneTemplateId !== selectedTemplate.id || !catalogReady) return;
+    if (!selectedTemplate || !sceneImage || sceneTemplateId !== `${selectedTemplate.id}@${selectedTemplate.version}` || !catalogReady) return;
     if (assetRef.current && (!screenshotImage || screenshotAssetId !== assetRef.current.id)) {
       setError("The screenshot is still loading. Try exporting again in a moment.");
       return;
@@ -705,7 +706,7 @@ export function DeviceMockupsEditor() {
   const sceneFailed = Boolean(selectedTemplate && sceneFailedId === selectedTemplate.id);
   const screenshotFailed = Boolean(asset && screenshotFailedId === asset.id);
   const screenImageReady = !asset || screenshotAssetId === asset.id;
-  const canvasContent = selectedTemplate && sceneImage && sceneTemplateId === selectedTemplate.id && screenImageReady ? (
+  const canvasContent = selectedTemplate && sceneImage && sceneTemplateId === `${selectedTemplate.id}@${selectedTemplate.version}` && screenImageReady ? (
     <canvas
       ref={canvasRef}
       aria-label={`${previewMode ? "Finished preview" : "Editable preview"}: ${selectedTemplate.name}${asset ? ". Use arrow keys to reposition the screenshot." : ""}`}
@@ -795,7 +796,7 @@ export function DeviceMockupsEditor() {
           </div>
           <div className="grid grid-cols-2 gap-3 px-4 pb-4 sm:grid-cols-3 xl:grid-cols-1 xl:overflow-y-auto xl:px-3">
             {filteredTemplates.map((template) => {
-              const selected = template.id === selectedTemplate?.id;
+              const selected = template.id === selectedTemplate?.id && template.version === selectedTemplate?.version;
               return (
                 <button
                   key={template.id}

@@ -1,49 +1,10 @@
 import type { MockupCategory, MockupTemplate, NormalizedPoint } from "./model";
 
-const catalogEntries: MockupTemplate[] = [
-  {
-    id: "laptop-desk-01",
-    version: 1,
-    name: "Laptop at a desk",
-    category: "laptop",
-    description: "Silver laptop in a bright home office.",
-    previewSrc: "/mockups/laptop-desk-01/preview.webp",
-    sceneSrc: "/mockups/laptop-desk-01/scene.webp",
-    sceneWidth: 1536,
-    sceneHeight: 1024,
-    screenCorners: [
-      { x: 0.2194, y: 0.1387 },
-      { x: 0.7773, y: 0.1387 },
-      { x: 0.7773, y: 0.6338 },
-      { x: 0.2194, y: 0.6338 },
-    ],
-    screenAspectRatio: 1.69,
-    screenCornerRadius: 0,
-  },
-  {
-    id: "monitor-room-01",
-    version: 1,
-    name: "Monitor in a quiet workspace",
-    category: "monitor",
-    description: "Desktop monitor with soft rose tones.",
-    previewSrc: "/mockups/monitor-room-01/preview.webp",
-    sceneSrc: "/mockups/monitor-room-01/scene.webp",
-    sceneWidth: 1536,
-    sceneHeight: 1024,
-    screenCorners: [
-      { x: 0.1654, y: 0.0713 },
-      { x: 0.8177, y: 0.1484 },
-      { x: 0.8255, y: 0.6758 },
-      { x: 0.1758, y: 0.7275 },
-    ],
-    screenAspectRatio: 1.66,
-    screenCornerRadius: 0,
-  },
-];
+import { catalogEntries } from "./catalog-manifest";
 
 export type MockupCatalog = {
   list(): Promise<readonly MockupTemplate[]>;
-  get(id: string): Promise<MockupTemplate | null>;
+  get(id: string, version?: number): Promise<MockupTemplate | null>;
 };
 
 function validPoint(point: NormalizedPoint) {
@@ -51,7 +12,7 @@ function validPoint(point: NormalizedPoint) {
 }
 
 function validScreenQuad(points: MockupTemplate["screenCorners"]) {
-  if (!points.every(validPoint)) return false;
+  if (!Array.isArray(points) || points.length !== 4 || !points.every((point) => point && validPoint(point))) return false;
 
   let direction = 0;
   let doubledArea = 0;
@@ -84,7 +45,10 @@ function validAssetSource(source: string) {
 }
 
 export function validateTemplate(template: MockupTemplate) {
-  return Boolean(template.id && /^[a-z0-9-]+$/.test(template.id) && template.version > 0 && template.name &&
+  return Boolean(template.id && /^[a-z0-9-]+$/.test(template.id) && Number.isInteger(template.version) && template.version > 0 && template.name && template.description &&
+    ["laptop", "monitor", "phone", "tablet"].includes(template.category) &&
+    ["portrait", "landscape"].includes(template.orientation) && Array.isArray(template.tags) && template.tags.every((tag) => typeof tag === "string" && tag.length > 0) &&
+    typeof template.license === "string" && template.license.length > 0 &&
     validAssetSource(template.previewSrc) && validAssetSource(template.sceneSrc) &&
     (!template.screenMaskSrc || validAssetSource(template.screenMaskSrc)) &&
     (!template.foregroundSrc || validAssetSource(template.foregroundSrc)) &&
@@ -93,16 +57,16 @@ export function validateTemplate(template: MockupTemplate) {
     Number.isInteger(template.sceneWidth) && template.sceneWidth > 0 &&
     Number.isInteger(template.sceneHeight) && template.sceneHeight > 0 &&
     Number.isFinite(template.screenAspectRatio) && template.screenAspectRatio > 0 &&
-    Number.isFinite(template.screenCornerRadius) && template.screenCornerRadius >= 0 && template.screenCornerRadius <= 0.08 &&
+    Number.isFinite(template.screenCornerRadius) && template.screenCornerRadius >= 0 && template.screenCornerRadius <= 0.2 &&
     validScreenQuad(template.screenCorners));
 }
 
 const bundledCatalog: MockupCatalog = {
   async list() {
-    return catalogEntries.filter(validateTemplate);
+    return catalogEntries.filter(validateTemplate).sort((a, b) => b.version - a.version);
   },
-  async get(id) {
-    return catalogEntries.find((template) => template.id === id && validateTemplate(template)) ?? null;
+  async get(id, version) {
+    return catalogEntries.filter((template) => template.id === id && (version === undefined || template.version === version) && validateTemplate(template)).sort((a, b) => b.version - a.version)[0] ?? null;
   },
 };
 
@@ -110,8 +74,8 @@ export function listMockupTemplates() {
   return bundledCatalog.list();
 }
 
-export function getMockupTemplate(id: string) {
-  return bundledCatalog.get(id);
+export function getMockupTemplate(id: string, version?: number) {
+  return bundledCatalog.get(id, version);
 }
 
 export function getMockupCategories(templates: readonly MockupTemplate[]): MockupCategory[] {

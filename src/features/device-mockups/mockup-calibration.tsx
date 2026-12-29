@@ -43,7 +43,7 @@ export function MockupCalibration() {
   const preview = useRef<HTMLDivElement>(null);
   const dragging = useRef<number | null>(null);
 
-  useEffect(() => { void listMockupTemplates().then((items) => { setTemplates([...items]); setTemplate(items[0] ? structuredClone(items[0]) : null); }); }, []);
+  useEffect(() => { void listMockupTemplates().then((items) => { const latest = items.filter((item) => !items.some((other) => other.id === item.id && other.version > item.version)); setTemplates(latest); setTemplate(latest[0] ? structuredClone(latest[0]) : null); }); }, []);
   useEffect(() => {
     if (!template) return;
     let active = true;
@@ -127,7 +127,7 @@ export function MockupCalibration() {
         <label className="block space-y-1 text-sm">Template<select className={inputClass} value={template.id} onChange={(event) => { const next = templates.find((item) => item.id === event.target.value); if (next) setTemplate(structuredClone(next)); }}>{templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <fieldset className="space-y-2"><legend className="mb-2 text-sm font-semibold">Screen corners</legend>{template.screenCorners.map((point, index) => <div key={cornerNames[index]} className="grid grid-cols-[1fr_80px_80px] items-center gap-2 text-xs"><span>{cornerNames[index]}</span>{(["x", "y"] as const).map((axis) => <label key={axis}><span className="sr-only">{cornerNames[index]} {axis}</span><input className={inputClass} type="number" min="0" max="1" step="0.0001" value={point[axis]} onChange={(event) => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) updateCorner(index, { ...point, [axis]: value }); }} /></label>)}</div>)}</fieldset>
         <label className="block space-y-1 text-sm">Screen aspect ratio<input className={inputClass} type="number" min="0.1" max="10" step="0.01" value={template.screenAspectRatio} onChange={(event) => update({ screenAspectRatio: event.target.valueAsNumber })} /></label>
-        <label className="block space-y-1 text-sm">Corner radius (relative to shorter side)<input className={inputClass} type="number" min="0" max="0.08" step="0.001" value={template.screenCornerRadius} onChange={(event) => update({ screenCornerRadius: event.target.valueAsNumber })} /></label>
+        <label className="block space-y-1 text-sm">Corner radius (relative to shorter side)<input className={inputClass} type="number" min="0" max="0.2" step="0.001" value={template.screenCornerRadius} onChange={(event) => update({ screenCornerRadius: event.target.valueAsNumber })} /></label>
         <label className="block space-y-1 text-sm">Scene path<input className={inputClass} value={template.sceneSrc} onChange={(event) => update({ sceneSrc: event.target.value })} /></label>
         <div className="grid grid-cols-2 gap-2"><label className="block space-y-1 text-sm">Scene width<input className={inputClass} type="number" min="1" step="1" value={template.sceneWidth} onChange={(event) => update({ sceneWidth: event.target.valueAsNumber })} /></label><label className="block space-y-1 text-sm">Scene height<input className={inputClass} type="number" min="1" step="1" value={template.sceneHeight} onChange={(event) => update({ sceneHeight: event.target.valueAsNumber })} /></label></div>
         <label className="block space-y-1 text-sm">Screen mask path (optional)<input className={inputClass} value={template.screenMaskSrc ?? ""} onChange={(event) => update({ screenMaskSrc: event.target.value || undefined })} /></label>
