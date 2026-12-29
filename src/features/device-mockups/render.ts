@@ -140,7 +140,7 @@ function makeScreenSource(image: LoadedMockupImage, template: MockupTemplate, co
   }
   context.restore();
   if (mask) {
-    context.globalCompositeOperation = "destination-in";
+    context.globalCompositeOperation = template.screenMaskInvert ? "destination-out" : "destination-in";
     context.drawImage(mask.image, 0, 0, canvas.width, canvas.height);
     context.globalCompositeOperation = "source-over";
   }
@@ -253,7 +253,12 @@ export function renderMockup(
   ctx.drawImage(scene.image, 0, 0, width, height);
   if (screenshot) {
     warpIntoScene(ctx, screenshot, template, composition, layers.screenMask);
-    if (layers.foreground) ctx.drawImage(layers.foreground.image, 0, 0, width, height);
+    if (layers.foreground) {
+      ctx.save();
+      ctx.globalAlpha = template.foregroundOpacity ?? 1;
+      ctx.drawImage(layers.foreground.image, 0, 0, width, height);
+      ctx.restore();
+    }
   }
   if (showGuide) screenGuide(ctx, template);
 }

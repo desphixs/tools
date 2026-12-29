@@ -19,6 +19,8 @@ export type MockupTemplate = {
   /** Alpha mask in screen coordinates and foreground image in scene coordinates. */
   screenMaskSrc?: string;
   foregroundSrc?: string;
+  screenMaskInvert?: boolean;
+  foregroundOpacity?: number;
 };
 
 export type MockupComposition = {
