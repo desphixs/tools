@@ -262,6 +262,9 @@ export function renderMockup(
   ctx.drawImage(scene.image, 0, 0, width, height);
   if (screenshot) {
     warpIntoScene(ctx, screenshot, template, composition, layers.screenMask);
+    for (const screen of template.additionalScreens ?? []) {
+      warpIntoScene(ctx, screenshot, { ...template, ...screen }, composition);
+    }
     if (layers.foreground) {
       ctx.save();
       ctx.globalAlpha = template.foregroundOpacity ?? 1;
@@ -269,7 +272,10 @@ export function renderMockup(
       ctx.restore();
     }
   }
-  if (showGuide) screenGuide(ctx, template);
+  if (showGuide) {
+    screenGuide(ctx, template);
+    for (const screen of template.additionalScreens ?? []) screenGuide(ctx, { ...template, ...screen });
+  }
 }
 
 export function screenBounds(template: MockupTemplate) {

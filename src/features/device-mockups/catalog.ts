@@ -59,7 +59,8 @@ export function validateTemplate(template: MockupTemplate) {
     Number.isInteger(template.sceneHeight) && template.sceneHeight > 0 &&
     Number.isFinite(template.screenAspectRatio) && template.screenAspectRatio > 0 &&
     Number.isFinite(template.screenCornerRadius) && template.screenCornerRadius >= 0 && template.screenCornerRadius <= 0.2 &&
-    validScreenQuad(template.screenCorners));
+    validScreenQuad(template.screenCorners) &&
+    (template.additionalScreens === undefined || (Array.isArray(template.additionalScreens) && template.additionalScreens.length <= 4 && template.additionalScreens.every((screen) => screen && validScreenQuad(screen.screenCorners) && Number.isFinite(screen.screenAspectRatio) && screen.screenAspectRatio > 0 && Number.isFinite(screen.screenCornerRadius) && screen.screenCornerRadius >= 0 && screen.screenCornerRadius <= 0.2))));
 }
 
 const bundledCatalog: MockupCatalog = {

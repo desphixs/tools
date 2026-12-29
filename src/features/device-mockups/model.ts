@@ -3,6 +3,12 @@ export type ImageFit = "fill" | "fit";
 
 export type NormalizedPoint = { x: number; y: number };
 
+export type AdditionalMockupScreen = {
+  screenCorners: [NormalizedPoint, NormalizedPoint, NormalizedPoint, NormalizedPoint];
+  screenAspectRatio: number;
+  screenCornerRadius: number;
+};
+
 export type MockupTemplate = {
   id: string;
   version: number;
@@ -19,6 +25,8 @@ export type MockupTemplate = {
   screenCorners: [NormalizedPoint, NormalizedPoint, NormalizedPoint, NormalizedPoint];
   screenAspectRatio: number;
   screenCornerRadius: number;
+  /** Additional screens share the same screenshot and crop settings as the primary screen. */
+  additionalScreens?: AdditionalMockupScreen[];
   /** Alpha mask in screen coordinates and foreground image in scene coordinates. */
   screenMaskSrc?: string;
   foregroundSrc?: string;

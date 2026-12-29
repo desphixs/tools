@@ -14,6 +14,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
   const [category, setCategory] = useState("all");
   const [orientation, setOrientation] = useState("all");
   const [tag, setTag] = useState("all");
+  const [screenCount, setScreenCount] = useState("all");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [broken, setBroken] = useState<string[]>([]);
@@ -30,6 +31,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
   const words = query.trim().toLowerCase();
   const results = latest.filter((item) => (category === "all" || item.category === category) &&
     (orientation === "all" || item.orientation === orientation) && (tag === "all" || item.tags.includes(tag)) &&
+    (screenCount === "all" || (screenCount === "one" ? !item.additionalScreens?.length : Boolean(item.additionalScreens?.length))) &&
     (!favoritesOnly || favorites.includes(item.id)) &&
     (!words || `${item.name} ${item.description} ${item.category} ${item.orientation} ${item.tags.join(" ")}`.toLowerCase().includes(words)));
   const toggleFavorite = (id: string) => {
@@ -37,7 +39,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
     setFavorites(next);
     try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(next)); } catch { /* Keep the session selection. */ }
   };
-  const clearFilters = () => { setQuery(""); setCategory("all"); setOrientation("all"); setTag("all"); setFavoritesOnly(false); };
+  const clearFilters = () => { setQuery(""); setCategory("all"); setOrientation("all"); setTag("all"); setScreenCount("all"); setFavoritesOnly(false); };
 
   return <aside id="mockup-library" className="order-3 min-w-0 scroll-mt-4 border-t border-border bg-background xl:order-1 xl:flex xl:min-h-0 xl:flex-col xl:border-r xl:border-t-0" aria-label="Mockup library">
     <div className="space-y-3 border-b border-border px-4 py-4">
@@ -48,6 +50,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
         <label className="sr-only" htmlFor="mockup-category">Device</label><select id="mockup-category" className={selectClass} value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">All devices</option>{categories.map((item) => <option key={item} value={item}>{labels[item]}</option>)}</select>
         <label className="sr-only" htmlFor="mockup-orientation">Orientation</label><select id="mockup-orientation" className={selectClass} value={orientation} onChange={(event) => setOrientation(event.target.value)}><option value="all">Any orientation</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
         <label className="sr-only" htmlFor="mockup-style">Scene style</label><select id="mockup-style" className={`${selectClass} col-span-2`} value={tag} onChange={(event) => setTag(event.target.value)}><option value="all">All styles</option>{tags.map((item) => <option key={item} value={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}</select>
+        <label className="sr-only" htmlFor="mockup-screens">Screen count</label><select id="mockup-screens" className={`${selectClass} col-span-2`} value={screenCount} onChange={(event) => setScreenCount(event.target.value)}><option value="all">Any screen count</option><option value="one">One screen</option><option value="multiple">Multiple screens</option></select>
       </div>
       {!loading && <p className="text-xs text-muted-foreground" role="status">{results.length} {results.length === 1 ? "mockup" : "mockups"}</p>}
     </div>
@@ -59,7 +62,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
         return <div key={`${item.id}@${item.version}`} className={`relative min-w-0 overflow-hidden rounded-[var(--radius-control)] border ${active ? "border-primary bg-accent/40" : "border-border bg-card"}`}>
           <button type="button" aria-pressed={active} onClick={() => onSelect(item)} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
             <span className="relative block aspect-[16/10] overflow-hidden bg-muted">{broken.includes(item.previewSrc) ? <span className="flex size-full items-center justify-center text-xs text-muted-foreground">Preview unavailable</span> : <img src={item.previewSrc} alt="" loading="lazy" decoding="async" onError={() => setBroken((current) => [...current, item.previewSrc])} className="size-full object-contain" />}{active && <span className="absolute left-2 top-2 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="size-3" /></span>}</span>
-            <span className="block px-2.5 py-2"><span className="block truncate text-xs font-medium">{item.name}</span><span className="mt-0.5 block text-[11px] text-muted-foreground">{item.id.startsWith("custom-") ? "Custom · " : ""}{labels[item.category]} · {item.orientation}</span></span>
+            <span className="block px-2.5 py-2"><span className="block truncate text-xs font-medium">{item.name}</span><span className="mt-0.5 block text-[11px] text-muted-foreground">{item.id.startsWith("custom-") ? "Custom · " : ""}{labels[item.category]} · {item.orientation}{item.additionalScreens?.length ? ` · ${item.additionalScreens.length + 1} screens` : ""}</span></span>
           </button>
           <button type="button" aria-label={`${favorites.includes(item.id) ? "Remove" : "Add"} ${item.name} ${favorites.includes(item.id) ? "from" : "to"} favorites`} aria-pressed={favorites.includes(item.id)} onClick={() => toggleFavorite(item.id)} className="absolute right-2 top-2 rounded-full border border-border bg-background p-1.5 text-foreground focus-visible:outline-2 focus-visible:outline-ring"><Heart aria-hidden="true" className={`size-4 ${favorites.includes(item.id) ? "fill-current" : ""}`} /></button>
         </div>;
