@@ -5,6 +5,8 @@ import { Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Dimensions, GifSettings } from "./model";
 import { drawMediaFrame } from "./render";
+import { TextOverlayPreview } from "./text-overlay-preview";
+import type { TextOverlay } from "./text-overlay";
 
 type PreviewFrame = Dimensions & { id: string; image: HTMLImageElement; duration: number };
 
@@ -16,9 +18,11 @@ type Props = {
   settings: GifSettings;
   stageStyle: CSSProperties;
   disabled: boolean;
+  overlay: TextOverlay;
+  onMoveOverlay: (x: number, y: number) => void;
 };
 
-export function ImageSequencePreview({ frames, selected, onSelect, dimensions, settings, stageStyle, disabled }: Props) {
+export function ImageSequencePreview({ frames, selected, onSelect, dimensions, settings, stageStyle, disabled, overlay, onMoveOverlay }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [playing, setPlaying] = useState(false);
   const frame = frames[selected] ?? frames[0];
@@ -44,8 +48,9 @@ export function ImageSequencePreview({ frames, selected, onSelect, dimensions, s
 
   return <div className="space-y-3">
     <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
-      <div className="mx-auto flex max-w-3xl overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
+      <div className="relative mx-auto flex max-w-3xl overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
         <canvas ref={canvasRef} width={dimensions.width} height={dimensions.height} role="img" aria-label={`Preview of frame ${selected + 1} of ${frames.length}`} className="h-full w-full" />
+        <TextOverlayPreview overlay={overlay} dimensions={dimensions} timeMs={frames.slice(0, selected).reduce((total, item) => total + item.duration, 0)} disabled={disabled} onMove={onMoveOverlay} />
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-3">

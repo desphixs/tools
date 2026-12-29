@@ -5,7 +5,9 @@ import { Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { loadExportVideo, seekVideoFrame } from "./media";
-import { formatTime, MAX_VIDEO_CLIP_SECONDS, type GifSettings } from "./model";
+import { formatTime, MAX_VIDEO_CLIP_SECONDS, type Dimensions, type GifSettings } from "./model";
+import { TextOverlayPreview } from "./text-overlay-preview";
+import type { TextOverlay } from "./text-overlay";
 
 type Props = {
   url: string;
@@ -18,6 +20,9 @@ type Props = {
   onStartChange: (time: number) => void;
   onEndChange: (time: number) => void;
   onTimeChange: (time: number) => void;
+  overlay: TextOverlay;
+  dimensions: Dimensions;
+  onMoveOverlay: (x: number, y: number) => void;
 };
 
 function TimeInput({ label, value, min, max, disabled, onChange }: { label: string; value: number; min: number; max: number; disabled: boolean; onChange: (value: number) => void }) {
@@ -28,7 +33,7 @@ function TimeInput({ label, value, min, max, disabled, onChange }: { label: stri
   </label>;
 }
 
-export function VideoClipEditor({ url, duration, start, end, settings, stageStyle, disabled, onStartChange, onEndChange, onTimeChange }: Props) {
+export function VideoClipEditor({ url, duration, start, end, settings, stageStyle, disabled, onStartChange, onEndChange, onTimeChange, overlay, dimensions, onMoveOverlay }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const [time, setTime] = useState(start);
@@ -128,8 +133,9 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
 
   return <div className="space-y-4">
     <div className="overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/40 p-2 sm:p-4">
-      <div className="mx-auto flex max-w-3xl overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
+      <div className="relative mx-auto flex max-w-3xl overflow-hidden rounded-[calc(var(--radius-control)-2px)] bg-white" style={stageStyle}>
         <video ref={videoRef} key={url} src={url} muted playsInline preload="auto" aria-label="Selected clip preview" className="h-full w-full" style={{ objectFit: settings.aspect === "original" ? "contain" : settings.fit, objectPosition: `${settings.cropX * 100}% ${settings.cropY * 100}%` }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { if (videoRef.current) { videoRef.current.currentTime = rangeRef.current.start; void videoRef.current.play().catch(() => setPlaying(false)); } }} onTimeUpdate={(event) => { if (!playing) { setTime(event.currentTarget.currentTime); onTimeChange(event.currentTarget.currentTime); } }} />
+        <TextOverlayPreview overlay={overlay} dimensions={dimensions} timeMs={Math.max(0, time - start) * 1000} disabled={disabled} onMove={onMoveOverlay} />
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-3">

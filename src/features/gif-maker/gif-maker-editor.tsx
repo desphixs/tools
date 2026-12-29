@@ -61,6 +61,8 @@ import { loadExportVideo, loadImage, readVideoMetadata, seekVideoFrame } from ".
 import { VideoClipEditor } from "./video-clip-editor";
 import { CropPositionEditor } from "./crop-position-editor";
 import { ImageSequencePreview } from "./image-sequence-preview";
+import { TextOverlayControls } from "./text-overlay-controls";
+import { DEFAULT_TEXT_OVERLAY, drawTextOverlay, type TextOverlay } from "./text-overlay";
 
 type VideoSource = {
   file: File;
@@ -246,6 +248,7 @@ export function GifMakerEditor() {
   const [clipEnd, setClipEnd] = useState(0);
   const [previewTime, setPreviewTime] = useState(0);
   const [settings, setSettings] = useState<GifSettings>(DEFAULT_GIF_SETTINGS);
+  const [overlay, setOverlay] = useState<TextOverlay>(DEFAULT_TEXT_OVERLAY);
   const [generated, setGenerated] = useState<GeneratedGif | null>(null);
   const [busy, setBusy] = useState(false);
   const [preparingSources, setPreparingSources] = useState(false);
@@ -318,6 +321,13 @@ export function GifMakerEditor() {
     clearGenerated();
     setError(null);
   }, [clearGenerated]);
+
+  const updateOverlay = useCallback((change: Partial<TextOverlay>) => {
+    setOverlay((current) => ({ ...current, ...change }));
+    clearGenerated();
+    setError(null);
+  }, [clearGenerated]);
+  const moveOverlay = useCallback((x: number, y: number) => updateOverlay({ x, y }), [updateOverlay]);
 
   const onModeChange = useCallback((value: string | null) => {
     if (value !== "video" && value !== "images") return;
@@ -581,6 +591,7 @@ export function GifMakerEditor() {
   const outputDimensions = getOutputDimensions(sourceDimensions, settings);
   const videoFrames = video ? getVideoFrameCount(clipStart, clipEnd, settings.fps) : 0;
   const frameCount = mode === "video" ? videoFrames : images.length;
+  const outputDuration = mode === "video" ? Math.round(videoFrames * 100 / settings.fps) / 100 : images.reduce((total, frame) => total + frame.duration, 0) / 1000;
   const sourceKey = mode === "video" ? video?.url ?? "" : images.map((frame) => frame.id).join("|");
   const sizeEstimate = generated && generated.sourceKey === sourceKey && generated.frames > 0 && frameCount > 0
     ? Math.round(generated.size * (outputDimensions.width * outputDimensions.height) / (generated.dimensions.width * generated.dimensions.height) * frameCount / generated.frames)
@@ -646,13 +657,17 @@ export function GifMakerEditor() {
           const time = clipStart + index / settings.fps;
           await seekVideoFrame(exportVideo, time, controller.signal);
           drawMediaFrame(context, exportVideo, { width: video.width, height: video.height }, settings);
+          drawTextOverlay(context, overlay, Math.round(index * 100 / settings.fps) * 10);
           await session.addFrame(context.getImageData(0, 0, dimensions.width, dimensions.height).data, getVideoFrameDelay(index, settings.fps));
         }
       } else {
+        let elapsed = 0;
         for (const image of images) {
           if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
           drawMediaFrame(context, image.image, { width: image.width, height: image.height }, settings);
+          drawTextOverlay(context, overlay, elapsed);
           await session.addFrame(context.getImageData(0, 0, dimensions.width, dimensions.height).data, image.duration);
+          elapsed += image.duration;
         }
       }
 
@@ -687,7 +702,7 @@ export function GifMakerEditor() {
       setBusy(false);
       setProgress(null);
     }
-  }, [busy, canCreate, clipStart, images, mode, settings, sourceKey, video, videoFrames]);
+  }, [busy, canCreate, clipStart, images, mode, overlay, settings, sourceKey, video, videoFrames]);
 
   const downloadGif = useCallback(() => {
     if (!generated) return;
@@ -769,7 +784,7 @@ export function GifMakerEditor() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
-                {mode === "video" && video ? <VideoClipEditor key={video.url} url={video.url} duration={video.duration} start={clipStart} end={clipEnd} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} onStartChange={setStartTime} onEndChange={setEndTime} onTimeChange={setPreviewTime} /> : <ImageSequencePreview frames={images} selected={selectedFrame} onSelect={setSelectedFrame} dimensions={outputDimensions} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} />}
+                {mode === "video" && video ? <VideoClipEditor key={video.url} url={video.url} duration={video.duration} start={clipStart} end={clipEnd} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} onStartChange={setStartTime} onEndChange={setEndTime} onTimeChange={setPreviewTime} overlay={overlay} dimensions={outputDimensions} onMoveOverlay={moveOverlay} /> : <ImageSequencePreview frames={images} selected={selectedFrame} onSelect={setSelectedFrame} dimensions={outputDimensions} settings={settings} stageStyle={stageStyle} disabled={busy || preparingSources} overlay={overlay} onMoveOverlay={moveOverlay} />}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -888,6 +903,7 @@ export function GifMakerEditor() {
                 </Tabs>
 
                 <SourceLimits mode={mode} />
+                <TextOverlayControls value={overlay} duration={outputDuration} disabled={busy || preparingSources} onChange={updateOverlay} />
 
                 <div className="border-t border-border pt-4">
                   <h3 className="mb-3 text-sm font-medium">Output</h3>
