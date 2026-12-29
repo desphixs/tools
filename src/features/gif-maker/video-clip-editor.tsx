@@ -86,13 +86,17 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
-    const tick = () => {
+    let lastUpdate = 0;
+    const tick = (now: number) => {
       const video = videoRef.current;
       if (!video) return;
       const range = rangeRef.current;
       if (video.currentTime >= range.end || video.currentTime < range.start) video.currentTime = range.start;
-      setTime(video.currentTime);
-      onTimeChange(video.currentTime);
+      if (now - lastUpdate >= 100) {
+        setTime(video.currentTime);
+        onTimeChange(video.currentTime);
+        lastUpdate = now;
+      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -146,6 +150,7 @@ export function VideoClipEditor({ url, duration, start, end, settings, stageStyl
         {(["start", "end"] as const).map((kind) => <button key={kind} type="button" role="slider" aria-label={`Clip ${kind}`} aria-valuemin={kind === "start" ? 0 : start + 0.05} aria-valuemax={kind === "start" ? duration - 0.05 : Math.min(duration, start + MAX_VIDEO_CLIP_SECONDS)} aria-valuenow={kind === "start" ? start : end} aria-valuetext={formatTime(kind === "start" ? start : end)} disabled={disabled} onKeyDown={(event) => handleKey(event, kind)} onPointerDown={(event) => { event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); changeHandle(kind, timeAtPointer(event.clientX)); }} onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) changeHandle(kind, timeAtPointer(event.clientX)); }} onClick={(event) => event.stopPropagation()} className="absolute top-0 z-20 flex h-16 w-6 -translate-x-1/2 touch-none items-center justify-center rounded-[var(--radius-control)] bg-primary text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50" style={{ left: percent(kind === "start" ? start : end) }}><span aria-hidden="true" className="h-5 w-1 rounded-full bg-current" /></button>)}
       </div>
       <div className="flex justify-between text-xs tabular-nums text-muted-foreground"><span>0:00</span><span>{formatTime(duration)}</span></div>
+      <label className="block text-xs font-medium">Playhead <span className="font-normal tabular-nums text-muted-foreground">{formatTime(time)}</span><input type="range" min={0} max={duration} step={0.05} value={Math.min(time, duration)} disabled={disabled} onChange={(event) => seek(Number(event.target.value))} className="h-6 w-full accent-primary" /></label>
       <div className="grid grid-cols-2 gap-3"><TimeInput label="Start (seconds)" value={start} min={0} max={Math.max(0, duration - 0.05)} disabled={disabled} onChange={(value) => changeHandle("start", value)} /><TimeInput label="End (seconds)" value={end} min={start + 0.05} max={Math.min(duration, start + MAX_VIDEO_CLIP_SECONDS)} disabled={disabled} onChange={(value) => changeHandle("end", value)} /></div>
     </div>
   </div>;

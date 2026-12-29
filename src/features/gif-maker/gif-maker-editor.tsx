@@ -57,6 +57,7 @@ import { createFrameCanvas, drawMediaFrame } from "./render";
 import { createGifEncoderSession, type GifEncoderSession } from "./encoder";
 import { loadExportVideo, loadImage, readVideoMetadata, seekVideoFrame } from "./media";
 import { VideoClipEditor } from "./video-clip-editor";
+import { CropPositionEditor } from "./crop-position-editor";
 
 type VideoSource = {
   file: File;
@@ -253,6 +254,9 @@ export function GifMakerEditor() {
     setPreparingSources(true);
     try {
       const metadata = await readVideoMetadata(url);
+      if (metadata.duration < 2 / MAX_VIDEO_FPS) {
+        throw new Error("This video is too short to make a GIF. Choose a video at least 0.14 seconds long.");
+      }
       if (metadata.width > MAX_IMAGE_DIMENSION || metadata.height > MAX_IMAGE_DIMENSION || metadata.width * metadata.height > MAX_IMAGE_PIXELS) {
         throw new Error("This video's dimensions are too large to process in the browser. Choose a smaller video.");
       }
@@ -779,6 +783,11 @@ export function GifMakerEditor() {
                         </select>
                       </Field>
                     )}
+                    {settings.aspect !== "original" && settings.fit === "cover" && (mode === "video" && video ? (
+                      <CropPositionEditor url={video.url} kind="video" source={video} time={previewTime} settings={settings} disabled={busy || preparingSources} onChange={updateSettings} />
+                    ) : shownImage ? (
+                      <CropPositionEditor url={shownImage.url} kind="image" source={shownImage} time={0} settings={settings} disabled={busy || preparingSources} onChange={updateSettings} />
+                    ) : null)}
                     <details className="rounded-[var(--radius-control)] border border-border">
                       <summary className="cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">More output settings</summary>
                       <div className="space-y-3 border-t border-border p-3">
