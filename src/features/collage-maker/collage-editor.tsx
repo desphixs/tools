@@ -18,8 +18,9 @@ import {
 } from "./model";
 import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob } from "./storage";
 import { hitTestCell, renderComposition, type LoadedImage } from "./render";
+import { CELL_DRAG, PHOTO_DRAG, CellList, PhotoTray } from "./photo-library";
 
-type EditPanel = "layout" | "cell" | "background";
+type EditPanel = "layout" | "cell" | "background" | "photos" | "cells";
 type HistoryEntry = { composition: CollageComposition; selectedId: string | null };
 type CanvasDrag = {
   pointerId: number; cellId: string; startX: number; startY: number;
@@ -105,6 +106,7 @@ export function CollageEditor() {
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<Map<string, LoadedImage>>(new Map());
+  const [libraryAssets, setLibraryAssets] = useState<Map<string, CollageAsset>>(new Map());
   const [assetRevision, setAssetRevision] = useState(0);
   const [selectedId, setSelectedIdState] = useState<string | null>(composition.cells[0]?.id ?? null);
   const selectedIdRef = useRef(selectedId);
@@ -205,6 +207,19 @@ export function CollageEditor() {
   }, [composition, dirty, storageReady]);
 
   const assetIdsKey = useMemo(() => [...new Set([composition.background.imageId, ...composition.cells.map((cell) => cell.assetId)].filter((id): id is string => Boolean(id)))].sort().join("|"), [composition.background.imageId, composition.cells]);
+  const photoIdsKey = photoIdsFor(composition).join("|");
+  useEffect(() => {
+    let cancelled = false;
+    const ids = photoIdsKey ? photoIdsKey.split("|") : [];
+    Promise.all(ids.map(async (id) => {
+      let asset = volatileAssetsRef.current.get(id);
+      if (!asset) { try { asset = await collageStorage.getAsset(id); } catch { /* keep the session available */ } }
+      return [id, asset] as const;
+    })).then((entries) => {
+      if (!cancelled) setLibraryAssets(new Map(entries.filter((entry): entry is readonly [string, CollageAsset] => Boolean(entry[1]))));
+    });
+    return () => { cancelled = true; };
+  }, [photoIdsKey, assetRevision]);
   useEffect(() => {
     let cancelled = false;
     async function loadUsedImages() {
@@ -552,10 +567,66 @@ export function CollageEditor() {
     dragRef.current = null;
   };
 
+  const placePhoto = (photoId: string, cellId: string) => {
+    const current = compositionRef.current;
+    const cell = current.cells.find((item) => item.id === cellId);
+    if (!cell || !photoIdsFor(current).includes(photoId) || cell.assetId === photoId) return;
+    if (cell.assetId && !window.confirm("Replace the photo in this cell? The existing photo will stay in the photo library.")) return;
+    oneEdit((value) => ({ ...value, cells: value.cells.map((item) => item.id === cellId ? { ...item, assetId: photoId, cropZoom: 1, cropX: 0, cropY: 0, fit: "cover" } : item) }));
+    setSelectedId(cellId);
+    setNotice(`Photo placed in cell ${current.cells.findIndex((item) => item.id === cellId) + 1}.`);
+  };
+
+  const swapCells = (firstId: string, secondId: string) => {
+    const current = compositionRef.current;
+    const first = current.cells.find((cell) => cell.id === firstId);
+    const second = current.cells.find((cell) => cell.id === secondId);
+    if (!first || !second || firstId === secondId) return;
+    const imageSettings = (cell: CollageCell) => ({ assetId: cell.assetId, cropZoom: cell.cropZoom, cropX: cell.cropX, cropY: cell.cropY, fit: cell.fit });
+    oneEdit((value) => ({ ...value, cells: value.cells.map((cell) => cell.id === firstId ? { ...cell, ...imageSettings(second) } : cell.id === secondId ? { ...cell, ...imageSettings(first) } : cell) }));
+    setNotice(`Swapped photos in cells ${current.cells.indexOf(first) + 1} and ${current.cells.indexOf(second) + 1}.`);
+  };
+
+  const removeCellImage = (cellId: string) => {
+    const index = compositionRef.current.cells.findIndex((cell) => cell.id === cellId);
+    if (index < 0 || !compositionRef.current.cells[index].assetId) return;
+    oneEdit((value) => ({ ...value, photoIds: photoIdsFor(value), cells: value.cells.map((cell) => cell.id === cellId ? { ...cell, assetId: null } : cell) }));
+    setNotice(`Removed the image from cell ${index + 1}. It remains in Photos.`);
+  };
+
+  const deletePhoto = (photoId: string) => {
+    const current = compositionRef.current;
+    if (!photoIdsFor(current).includes(photoId)) return;
+    const count = current.cells.filter((cell) => cell.assetId === photoId).length;
+    const background = current.background.imageId === photoId;
+    if (!window.confirm(count || background ? `Delete this photo from the project? It will be removed from ${count} cell(s)${background ? " and the background" : ""}. You can undo this.` : "Delete this photo from the project? You can undo this.")) return;
+    oneEdit((value) => ({ ...value, photoIds: photoIdsFor(value).filter((id) => id !== photoId), cells: value.cells.map((cell) => cell.assetId === photoId ? { ...cell, assetId: null } : cell), background: value.background.imageId === photoId ? { ...value.background, imageId: null, type: "solid" } : value.background }));
+    setNotice("Photo deleted from the project. You can undo this.");
+    window.requestAnimationFrame(() => document.getElementById("collage-photos-heading")?.focus());
+  };
+
+  const reorderPhoto = (photoId: string, targetId: string) => {
+    const ids = photoIdsFor(compositionRef.current);
+    const from = ids.indexOf(photoId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, photoId);
+    oneEdit((value) => ({ ...value, photoIds: ids }));
+    setNotice(`Photo moved to position ${to + 1} of ${ids.length}.`);
+  };
+
   const dropFiles = (event: React.DragEvent<HTMLCanvasElement>) => {
     event.preventDefault();
     const point = { x: ((event.clientX - event.currentTarget.getBoundingClientRect().left) / event.currentTarget.getBoundingClientRect().width) * compositionRef.current.canvas.width, y: ((event.clientY - event.currentTarget.getBoundingClientRect().top) / event.currentTarget.getBoundingClientRect().height) * compositionRef.current.canvas.height };
     const hit = [...compositionRef.current.cells].reverse().find((cell) => hitTestCell(cell, point.x, point.y).inside);
+    const photoId = event.dataTransfer.getData(PHOTO_DRAG);
+    const cellId = event.dataTransfer.getData(CELL_DRAG);
+    if (photoId || cellId) {
+      if (hit) { if (photoId) placePhoto(photoId, hit.id); else swapCells(cellId, hit.id); }
+      else setNotice("Drop onto a cell to place or swap a photo.");
+      return;
+    }
     void addImages(event.dataTransfer.files, undefined, hit && !hit.assetId ? hit.id : undefined);
   };
 
@@ -635,9 +706,9 @@ export function CollageEditor() {
 
   const renderCellControls = () => (
     <div className="space-y-6 p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Selected cell</h2><p className="mt-1 text-xs text-muted-foreground">{selectedCell ? `Cell ${selectedIndex + 1} of ${composition.cells.length}` : "Choose a cell on the canvas."}</p></div>{selectedCell && <div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label="Move cell backward" title="Move cell backward" disabled={selectedIndex <= 0} onClick={() => changeLayer(-1)}><ChevronDown /></Button><Button size="icon-sm" variant="ghost" aria-label="Move cell forward" title="Move cell forward" disabled={selectedIndex >= composition.cells.length - 1} onClick={() => changeLayer(1)}><ChevronUp /></Button></div>}</div>
+      <div className="flex items-start justify-between gap-3"><div><h2 id="collage-cell-heading" tabIndex={-1} className="text-sm font-semibold">Selected cell</h2><p className="mt-1 text-xs text-muted-foreground">{selectedCell ? `Cell ${selectedIndex + 1} of ${composition.cells.length}` : "Choose a cell on the canvas."}</p></div>{selectedCell && <div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label="Move cell backward" title="Move cell backward" disabled={selectedIndex <= 0} onClick={() => changeLayer(-1)}><ChevronDown /></Button><Button size="icon-sm" variant="ghost" aria-label="Move cell forward" title="Move cell forward" disabled={selectedIndex >= composition.cells.length - 1} onClick={() => changeLayer(1)}><ChevronUp /></Button></div>}</div>
       {!selectedCell ? <p className="rounded-[var(--radius-control)] bg-muted/60 p-3 text-xs text-muted-foreground">Click a cell to edit it, or add a new image to get started.</p> : <>
-        <div className="space-y-2"><Button variant="outline" className="w-full" onClick={() => { imageTargetRef.current = { id: selectedCell.id, assetId: selectedCell.assetId }; fileCellImageRef.current?.click(); }}><ImagePlus /> {selectedCell.assetId ? "Replace image" : "Add image to cell"}</Button>{selectedCell.assetId && <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => oneEdit((current) => ({ ...current, cells: current.cells.map((cell) => cell.id === selectedId ? { ...cell, assetId: null } : cell) }))}><Trash2 /> Remove image</Button>}</div>
+        <div className="space-y-2"><Button variant="outline" className="w-full" onClick={() => { imageTargetRef.current = { id: selectedCell.id, assetId: selectedCell.assetId }; fileCellImageRef.current?.click(); }}><ImagePlus /> {selectedCell.assetId ? "Replace image" : "Add image to cell"}</Button>{selectedCell.assetId && <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => removeCellImage(selectedCell.id)}><Trash2 /> Remove image</Button>}</div>
         <div className="grid grid-cols-2 gap-3"><Field label="Cell shape"><select value={selectedCell.shape} onChange={(event) => patchCell({ shape: event.target.value as CollageCell["shape"] })} className="h-10 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm"><option value="rectangle">Rectangle</option><option value="rounded">Rounded</option><option value="circle">Circle</option><option value="diamond">Diamond</option></select></Field><Field label="Image fit"><select value={selectedCell.fit} onChange={(event) => patchCell({ fit: event.target.value as CollageCell["fit"] })} className="h-10 w-full rounded-[var(--radius-control)] border border-input bg-background px-2 text-sm"><option value="cover">Fill frame</option><option value="contain">Fit image</option></select></Field></div>
         {selectedCell.shape === "rounded" && <RangeField label="Corner radius" value={selectedCell.cornerRadius} min={0} max={Math.min(200, selectedCell.width / 2, selectedCell.height / 2)} format={(value) => `${Math.round(value)} px`} onChange={(cornerRadius) => patchCell({ cornerRadius })} onStart={beginEdit} onEnd={endEdit} />}
         {selectedCell.assetId && <><div className="flex items-center justify-between rounded-[var(--radius-control)] bg-muted/60 px-3 py-2.5"><div><span className="text-xs font-medium">Crop image</span><p className="mt-0.5 text-[11px] text-muted-foreground">Drag the image inside its cell</p></div><Button size="sm" variant={cropMode ? "secondary" : "outline"} onClick={() => setCropMode(!cropMode)}><Crop /> {cropMode ? "Done" : "Crop"}</Button></div>
@@ -661,6 +732,15 @@ export function CollageEditor() {
     </div>
   );
 
+  const libraryProps = {
+    composition, assets: libraryAssets, selectedId,
+    onAdd: () => fileImagesRef.current?.click(),
+    onPlace: placePhoto, onDelete: deletePhoto, onReorder: reorderPhoto,
+    onSelect: (id: string) => { setSelectedId(id); setNotice(`Selected cell ${compositionRef.current.cells.findIndex((cell) => cell.id === id) + 1}.`); },
+    onEdit: () => { setPanel("cell"); window.requestAnimationFrame(() => document.getElementById("collage-cell-heading")?.focus()); },
+    onRemove: removeCellImage, onSwap: swapCells,
+  };
+
   const guardHome = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (dirtyRef.current && !window.confirm("You have unsaved changes. Leave the editor? Download a project file to keep a portable copy.")) event.preventDefault();
   };
@@ -682,8 +762,8 @@ export function CollageEditor() {
         </section>
         <section aria-label="Collage controls" className="border-t border-border bg-card md:min-h-[calc(100vh-8rem)] md:border-l md:border-t-0">
           <Tabs value={panel} onValueChange={(value) => setPanel(value as EditPanel)} className="h-full">
-            <div className="sticky top-0 z-10 border-b border-border bg-card px-3 pt-3"><TabsList className="grid h-10 w-full grid-cols-3"><TabsTrigger value="layout">Layout</TabsTrigger><TabsTrigger value="cell">Cell</TabsTrigger><TabsTrigger value="background">Background</TabsTrigger></TabsList></div>
-            <div className="max-h-[calc(100vh-12rem)] overflow-y-auto pb-3"><TabsContent value="layout" className="m-0 outline-none">{renderLayoutControls()}</TabsContent><TabsContent value="cell" className="m-0 outline-none">{renderCellControls()}</TabsContent><TabsContent value="background" className="m-0 outline-none">{renderBackgroundControls()}</TabsContent></div>
+            <div className="sticky top-0 z-10 border-b border-border bg-card px-3 pt-3"><TabsList className="grid h-auto w-full grid-cols-3 gap-1"><TabsTrigger value="photos">Photos</TabsTrigger><TabsTrigger value="cells">Cells</TabsTrigger><TabsTrigger value="cell">Edit cell</TabsTrigger><TabsTrigger value="layout">Layout</TabsTrigger><TabsTrigger value="background">Background</TabsTrigger></TabsList></div>
+            <div className="max-h-[calc(100vh-12rem)] overflow-y-auto pb-3"><TabsContent value="photos" className="m-0 outline-none"><PhotoTray {...libraryProps} /></TabsContent><TabsContent value="cells" className="m-0 outline-none"><CellList {...libraryProps} /></TabsContent><TabsContent value="layout" className="m-0 outline-none">{renderLayoutControls()}</TabsContent><TabsContent value="cell" className="m-0 outline-none">{renderCellControls()}</TabsContent><TabsContent value="background" className="m-0 outline-none">{renderBackgroundControls()}</TabsContent></div>
           </Tabs>
         </section>
       </div>
