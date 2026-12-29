@@ -1,0 +1,13 @@
+# Multi-device and batch studio
+
+Open **Multi-device & batch** from Device Mockups. Compose and Batch share the canvas size and background, but retain separate device and batch selections in the same studio project.
+
+In Compose, add up to eight device scenes. Each device has its own mockup version, screenshot, crop, screen lighting, position, size, layer order, and optional shadow for isolated devices. Select a device on the canvas or in the layer list. Drag it, use the arrow keys, or enter X, Y, and width percentages. Alignment buttons, grid and stack arrangements, and optional center snapping offer non-drag alternatives. Higher-numbered layers appear in front. Full photographic scenes keep their original backgrounds; isolated devices can show the shared background through their transparent surroundings.
+
+In Batch, choose one screenshot and up to twelve mockups. Select each mockup to review its preview and adjust its crop and lighting independently. Downloading creates PNGs in a ZIP, using the shared canvas dimensions and background. Rendering continues if an item fails; the result reports failures and retains successful images for individual download even if ZIP creation fails. Batch ZIP output is limited to 100 MB of images; reduce the output size or select fewer mockups if necessary.
+
+Studio projects use the `.mockupstudio` format, version 1, and include composition layers, batch settings, screenshot data, and any referenced custom mockup scenes that fit within the project size limit. The studio can also open a single-device `.devicemockup` project when its output dimensions and placement fit the studio limits. Missing template versions or custom-template ID conflicts are reported rather than replaced silently. Opening an embedded custom mockup installs it in browser storage if it is not already present. Bundled template assets must remain available in the catalog.
+
+The studio supports output up to 2048 pixels per side, a combined 60 MB of screenshot blobs, and project files up to 80 MB. An individual screenshot or custom scene is limited to 40 MB. Encoded image data makes project files larger than the original images. Undo and redo retain editing snapshots for the current session; a browser-local draft stores the current composition, screenshots, and batch settings. Browser storage can be cleared or unavailable, so download a project file to keep a portable copy. A download notification indicates that the browser was asked to download; check the browser's downloads to confirm it was saved.
+
+Functional tests, visual checks, accessibility review, and performance verification remain deferred to the final implementation section.

@@ -37,6 +37,7 @@ export class StudioResources {
   }
 
   clear() { this.scenes.clear(); this.images.clear(); }
+  retainAssets(ids: ReadonlySet<string>) { for (const id of this.images.keys()) if (!ids.has(id)) this.images.delete(id); }
 }
 
 export function layerRect(layer: StudioLayer, template: MockupTemplate, width: number, height: number) {
@@ -74,6 +75,7 @@ export async function renderStudio(doc: StudioDocument, templates: readonly Mock
       if (layer.shadow && template.supportsBackground) { ctx.shadowColor = "rgba(0,0,0,0.28)"; ctx.shadowBlur = Math.max(2, canvas.width * 0.025); ctx.shadowOffsetY = canvas.height * 0.012; }
       ctx.drawImage(device, rect.x, rect.y, rect.width, rect.height);
       ctx.restore();
+      device.width = 1; device.height = 1;
     } catch (error) { errors.push(`${template.name}: ${error instanceof Error ? error.message : "Could not render this device."}`); }
   }
   return { canvas, errors };

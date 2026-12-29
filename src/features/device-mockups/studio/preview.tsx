@@ -35,6 +35,7 @@ export function StudioPreview({ document, templates, resources, onSelect, onMove
             canvas.current.getContext("2d")?.drawImage(result.canvas, 0, 0);
             setErrors(result.errors);
           }
+          result.canvas.width = 1; result.canvas.height = 1;
         } catch (error) { if (revision === state.revision && mounted.current) setErrors([error instanceof Error ? error.message : "Preview could not be rendered."]); }
       }
       state.running = false;
@@ -60,7 +61,7 @@ export function StudioPreview({ document, templates, resources, onSelect, onMove
   };
   return <div className="space-y-2">
     <div className="checkerboard rounded-[var(--radius-card)] p-3 sm:p-6">
-      <div ref={wrapper} className="relative mx-auto w-full max-w-[950px] overflow-hidden shadow-[var(--shadow-card)]" style={{ aspectRatio: `${document.width}/${document.height}` }}>
+      <div ref={wrapper} className="relative mx-auto max-w-[950px] overflow-hidden shadow-[var(--shadow-card)]" style={{ aspectRatio: `${document.width}/${document.height}`, width: `min(100%, ${65 * document.width / document.height}vh)` }}>
         <canvas ref={canvas} className="block size-full" aria-label="Composition preview" role="img" />
         {document.layers.map((layer, index) => {
           const template = templates.find((item) => item.id === layer.settings.templateId && item.version === layer.settings.templateVersion);
