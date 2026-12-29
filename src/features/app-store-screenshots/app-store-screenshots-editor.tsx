@@ -138,6 +138,8 @@ export function AppStoreScreenshotsEditor() {
   const editGroup = useRef<{ input: HTMLInputElement; started: boolean } | null>(null);
   const assetUrls = useRef(new Set<string>());
   const unsavedAssets = useRef(new Set<string>());
+  const draftWrites = useRef<Promise<void>>(Promise.resolve());
+  const draftRevision = useRef(0);
   const sampleActive = useRef(false);
   const beforeSample = useRef<{ project: GalleryProject; assets: Record<string, LiveAsset>; selectedId: string | null; undo: GalleryProject[]; redo: GalleryProject[] } | null>(null);
 
@@ -220,6 +222,7 @@ export function AppStoreScreenshotsEditor() {
   }, []);
 
   useEffect(() => {
+    const revision = ++draftRevision.current;
     if (!ready || recoveryPending || sampleMode) return;
     setSaved("saving");
     const timer = window.setTimeout(() => {
@@ -228,10 +231,12 @@ export function AppStoreScreenshotsEditor() {
         setSaved("session");
         return;
       }
-      void screenshotStorage.saveDraft(project).then(() => {
-        setSaved(projectAssetIds(project).some((id) => unsavedAssets.current.has(id)) ? "session" : "saved");
+      draftWrites.current = draftWrites.current.catch(() => {}).then(async () => {
+        if (revision !== draftRevision.current || sampleActive.current) return;
+        await screenshotStorage.saveDraft(project);
+        if (revision === draftRevision.current && !sampleActive.current) setSaved("saved");
       }).catch(() => {
-        setSaved("session"); setNotice("Could not save a local recovery draft. Your current edits remain available; download a project to keep them.");
+        if (revision === draftRevision.current && !sampleActive.current) { setSaved("session"); setNotice("Could not save a local recovery draft. Your current edits remain available; download a project to keep them."); }
       });
     }, 600);
     return () => window.clearTimeout(timer);
@@ -289,7 +294,10 @@ export function AppStoreScreenshotsEditor() {
     let added = 0;
     let storageFailed = false;
     const failures: string[] = [];
-    for (const file of chosen) {
+    for (const [index, file] of chosen.entries()) {
+      setBusy(`Adding screenshot ${index + 1} of ${chosen.length}…`);
+      setProgress(Math.round(index / chosen.length * 100));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       try {
         if (nextScreens.reduce((sum, screen) => sum + screen.bytes, backgroundBytes) + file.size > MAX_TOTAL_SOURCE_BYTES) throw new Error("A screenshot set can contain up to 80 MB of source images. Use smaller images or remove a screen.");
         const { width, height } = await inspectImage(file);
@@ -303,7 +311,8 @@ export function AppStoreScreenshotsEditor() {
       } catch (cause) { failures.push(cause instanceof Error ? cause.message : `${file.name}: could not add this image.`); }
     }
     if (added) {
-      assetsRef.current = currentAssets; setAssets(currentAssets);
+      const mergedAssets = { ...assetsRef.current, ...Object.fromEntries(Object.entries(currentAssets).filter(([id]) => !assetsRef.current[id])) };
+      assetsRef.current = mergedAssets; setAssets(mergedAssets);
       const addedScreens = nextScreens.slice(current.screens.length);
       commit((latest) => ({ ...latest, screens: [...latest.screens, ...addedScreens] })); setSelectedId(addedScreens[addedScreens.length - 1]?.id ?? null); setSelectedElement(null); setTab("design");
     }
@@ -311,7 +320,7 @@ export function AppStoreScreenshotsEditor() {
     if (storageFailed) failures.push("Some images could not be saved in browser storage. Download a project backup to keep them.");
     if (failures.length) setError(`${added ? `Added ${added} screen${added === 1 ? "" : "s"}. ` : ""}${failures.join(" ")}`);
     else if (added) setNotice(`Added ${added} ${added === 1 ? "screen" : "screens"}. Select a screen to edit it, then download your set.`);
-    setBusy("");
+    setBusy(""); setProgress(0);
   }, [busy, commit, ready, recoveryPending]);
 
   const removeSelected = () => {
@@ -325,6 +334,7 @@ export function AppStoreScreenshotsEditor() {
   };
 
   const replaceSelectedFile = async (file?: File) => {
+    if (busy) { if (replaceInputRef.current) replaceInputRef.current.value = ""; return; }
     const currentScreen = projectRef.current.screens.find((screen) => screen.id === selectedId);
     if (!file || !currentScreen) return;
     try {
@@ -344,6 +354,7 @@ export function AppStoreScreenshotsEditor() {
   };
 
   const addBackgroundFile = async (file?: File) => {
+    if (busy) { if (backgroundInputRef.current) backgroundInputRef.current.value = ""; return; }
     if (!file) return;
     try {
       const previousBytes = projectRef.current.style.backgroundAssetId ? assetsRef.current[projectRef.current.style.backgroundAssetId]?.bytes ?? 0 : 0;
@@ -491,8 +502,8 @@ export function AppStoreScreenshotsEditor() {
     if (current.style.background === "image" && !backgroundAsset) throw new Error("The background image is missing. Replace it or choose a color background.");
     if ("createImageBitmap" in window) {
       const bitmap = await createImageBitmap(asset.blob);
-      const backdrop = backgroundAsset ? await createImageBitmap(backgroundAsset.blob) : undefined;
-      try { return await callback({ image: bitmap, width: bitmap.width, height: bitmap.height }, backdrop ? { image: backdrop, width: backdrop.width, height: backdrop.height } : undefined); }
+      let backdrop: ImageBitmap | undefined;
+      try { backdrop = backgroundAsset ? await createImageBitmap(backgroundAsset.blob) : undefined; return await callback({ image: bitmap, width: bitmap.width, height: bitmap.height }, backdrop ? { image: backdrop, width: backdrop.width, height: backdrop.height } : undefined); }
       finally { bitmap.close(); backdrop?.close(); }
     }
     const image = new Image(); image.src = asset.url; await image.decode();
@@ -520,7 +531,9 @@ export function AppStoreScreenshotsEditor() {
       const entries: ZipEntry[] = [];
       let total = 0;
       for (const [index, screen] of current.screens.entries()) {
+        setBusy(`Rendering screenshot ${index + 1} of ${current.screens.length}…`);
         setProgress(Math.round(index / current.screens.length * 100));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         const blob = await withLoadedImage(screen, (image, background) => createGalleryBlob(current, screen, image, background), current);
         total += blob.size;
         if (total > MAX_ZIP_FILE_BYTES) throw new Error("This set exceeds the 160 MB ZIP limit. Choose JPEG output or download screens individually.");
