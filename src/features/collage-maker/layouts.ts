@@ -1,4 +1,4 @@
-import { createCell, createDiagonalCells, createGridCells, type CollageAsset, type CollageCell, type CollageComposition } from "./model";
+import { createCell, createDiagonalCells, createGridCells, photoIdsFor, type CollageAsset, type CollageCell, type CollageComposition } from "./model";
 
 type Box = { x: number; y: number; width: number; height: number };
 export type LayoutTemplate = { id: string; name: string; description: string; boxes: Box[]; preferred: "portrait" | "landscape" | "any" };
@@ -41,8 +41,9 @@ export function layoutCells(composition: CollageComposition, mode: "reflow" | "k
 
 export function suggestTemplates(composition: CollageComposition, assets: Map<string, CollageAsset>): string[] {
   const placed = composition.cells.filter((cell) => cell.assetId);
-  const photoCount = placed.length || (composition.photoIds?.length ?? 0);
-  const orientations = placed.map((cell) => cell.assetId ? assets.get(cell.assetId) : undefined).filter((asset): asset is CollageAsset => Boolean(asset));
+  const ids = placed.length ? placed.map((cell) => cell.assetId!) : photoIdsFor(composition);
+  const photoCount = ids.length;
+  const orientations = ids.map((id) => assets.get(id)).filter((asset): asset is CollageAsset => Boolean(asset));
   const balance = orientations.reduce((sum, asset) => sum + (asset.width > asset.height ? 1 : asset.width < asset.height ? -1 : 0), 0);
   const orientation = balance > 0 ? "landscape" : balance < 0 ? "portrait" : "any";
   return [...layoutTemplates].sort((a, b) => {

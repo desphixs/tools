@@ -108,9 +108,12 @@ export function createGridCells(composition: CollageComposition, rows: number, c
   rows = Math.max(1, Math.min(6, Math.floor(rows)));
   columns = Math.max(1, Math.min(6, Math.floor(columns)));
   const { width, height } = composition.canvas;
-  const { gap, padding } = composition.layout;
-  const contentWidth = Math.max(40, width - padding * 2 - gap * (columns - 1));
-  const contentHeight = Math.max(40, height - padding * 2 - gap * (rows - 1));
+  const padding = Math.max(0, Math.min(composition.layout.padding, (width - 24 * columns) / 2, (height - 24 * rows) / 2));
+  const maxGapX = columns > 1 ? (width - padding * 2 - 24 * columns) / (columns - 1) : Infinity;
+  const maxGapY = rows > 1 ? (height - padding * 2 - 24 * rows) / (rows - 1) : Infinity;
+  const gap = Math.max(0, Math.min(composition.layout.gap, maxGapX, maxGapY));
+  const contentWidth = width - padding * 2 - gap * (columns - 1);
+  const contentHeight = height - padding * 2 - gap * (rows - 1);
   const cellWidth = contentWidth / columns;
   const cellHeight = contentHeight / rows;
   return Array.from({ length: rows * columns }, (_, index) => {
@@ -127,12 +130,13 @@ export function createGridCells(composition: CollageComposition, rows: number, c
 
 export function createDiagonalCells(composition: CollageComposition, count = 25, previous = composition.cells): CollageCell[] {
   const { width, height } = composition.canvas;
-  const inset = Math.min(composition.layout.padding, Math.min(width, height) * 0.35);
-  const side = Math.min(width - inset * 2, height - inset * 2) / 2.35;
-  const spacing = side * Math.SQRT2 + composition.layout.gap;
   const total = Math.min(MAX_CELLS, Math.max(1, count));
   const cols = Math.ceil(Math.sqrt(total));
   const rows = Math.ceil(total / cols);
+  const inset = Math.min(composition.layout.padding, Math.max(0, (Math.min(width / cols, height / rows) - 34) / 2));
+  const gap = Math.max(0, Math.min(composition.layout.gap, (width - 2 * inset - 34 * cols) / Math.max(1, cols - 1), (height - 2 * inset - 34 * rows) / Math.max(1, rows - 1)));
+  const side = Math.max(24, Math.min((width - 2 * inset - gap * (cols - 1)) / cols, (height - 2 * inset - gap * (rows - 1)) / rows) / Math.SQRT2);
+  const spacing = side * Math.SQRT2 + gap;
   const startX = width / 2 - ((cols - 1) * spacing) / 2;
   const startY = height / 2 - ((rows - 1) * spacing) / 2;
   return Array.from({ length: total }, (_, index) => {

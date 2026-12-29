@@ -12,13 +12,15 @@ import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_CELLS, MAX_PHOTOS, MAX_PROJECT_BYTES, MAX_SOURCE_DIMENSION,
-  MAX_SOURCE_PIXELS, MAX_UPLOAD_BYTES, createDefaultComposition, createDiagonalCells,
-  createGridCells, photoIdsFor, projectAssetIds, validateComposition, validateProject,
+  MAX_SOURCE_PIXELS, MAX_UPLOAD_BYTES, createDefaultComposition,
+  photoIdsFor, projectAssetIds, validateComposition, validateProject,
   type CollageAsset, type CollageCell, type CollageComposition, type CollageProjectFile,
 } from "./model";
 import { blobToDataUrl, collageStorage, createAssetId, dataUrlToBlob } from "./storage";
 import { hitTestCell, renderComposition, type LoadedImage } from "./render";
 import { CELL_DRAG, PHOTO_DRAG, CellList, PhotoTray } from "./photo-library";
+import { layoutCells } from "./layouts";
+import { TemplateGallery } from "./template-gallery";
 
 type EditPanel = "layout" | "cell" | "background" | "photos" | "cells";
 type HistoryEntry = { composition: CollageComposition; selectedId: string | null };
@@ -116,6 +118,7 @@ export function CollageEditor() {
     setSelectedIdState(id);
   }, []);
   const [panel, setPanel] = useState<EditPanel>("layout");
+  const [layoutMode, setLayoutMode] = useState<"keep" | "reflow">("keep");
   const [cropMode, setCropMode] = useState(false);
   const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -289,39 +292,61 @@ export function CollageEditor() {
     else oneEdit(transform);
   };
 
+  const changeLayout = (next: CollageComposition, mode = layoutMode) => {
+    const previous = compositionRef.current;
+    const cells = layoutCells(next, mode);
+    const removed = previous.cells.slice(cells.length).map((cell, index) => ({ cell, index: cells.length + index + 1 })).filter(({ cell }) => cell.assetId);
+    if (removed.length) {
+      const names = removed.map(({ cell, index }) => `Cell ${index}: ${libraryAssets.get(cell.assetId!)?.name ?? "photo"}`).join("\n");
+      if (!window.confirm(`This layout removes these photos from their cells:\n${names}\n\nThey will remain in Photos. Continue?`)) return false;
+    }
+    oneEdit(() => ({ ...next, photoIds: photoIdsFor(previous), cells }));
+    if (selectedIdRef.current && !cells.some((cell) => cell.id === selectedIdRef.current)) setSelectedId(cells[0]?.id ?? null);
+    return true;
+  };
+
   const patchLayout = (patch: Partial<CollageComposition["layout"]>) => {
     edit((current) => {
-      const layout = { ...current.layout, ...patch };
-      const next = { ...current, layout };
-      if (layout.type === "diagonal") {
-        const cells = createDiagonalCells(next, current.cells.length || 25, current.cells);
-        return { ...next, cells };
-      }
-      return { ...next, cells: createGridCells(next, layout.rows, layout.columns, current.cells) };
+      const next = { ...current, layout: { ...current.layout, ...patch } };
+      return { ...next, cells: layoutCells(next, layoutMode) };
     });
   };
 
   const setLayoutType = (type: "grid" | "diagonal") => {
-    oneEdit((current) => {
-      const layout = { ...current.layout, type };
-      const next = { ...current, layout };
-      return { ...next, cells: type === "grid" ? createGridCells(next, layout.rows, layout.columns, current.cells) : createDiagonalCells(next, Math.max(25, current.cells.length), current.cells) };
-    });
-    setSelectedId(compositionRef.current.cells[0]?.id ?? null);
+    const current = compositionRef.current;
+    changeLayout({ ...current, layout: { ...current.layout, type } });
   };
 
   const setGridSize = (rows: number, columns: number) => {
-    const count = Math.max(1, Math.min(MAX_CELLS, rows * columns));
-    const safeColumns = Math.min(columns, count);
-    const safeRows = Math.ceil(count / safeColumns);
-    oneEdit((current) => {
-      const layout = { ...current.layout, type: "grid" as const, rows: safeRows, columns: safeColumns };
-      const next = { ...current, layout };
-      const cells = createGridCells(next, safeRows, safeColumns, current.cells);
-      return { ...next, cells };
-    });
-    setPanel("layout");
-    setSelectedId(compositionRef.current.cells[0]?.id ?? null);
+    const safeRows = Math.max(1, Math.min(6, Math.floor(rows)));
+    const safeColumns = Math.max(1, Math.min(6, Math.floor(columns)));
+    const current = compositionRef.current;
+    if (changeLayout({ ...current, layout: { ...current.layout, type: "grid", rows: safeRows, columns: safeColumns } })) setPanel("layout");
+  };
+
+  const applyTemplate = (id: string) => {
+    const current = compositionRef.current;
+    if (changeLayout({ ...current, layout: { ...current.layout, type: "template", templateId: id } })) {
+      setNotice(layoutMode === "keep" ? "Template selected. Existing cell positions were kept; choose Reflow layout to apply its arrangement." : "Template applied. You can undo this change.");
+    }
+  };
+
+  const shufflePhotos = () => {
+    const current = compositionRef.current;
+    const occupied = current.cells.filter((cell) => cell.assetId);
+    if (occupied.length < 2) return;
+    const shuffled = [...occupied];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    if (shuffled.every((cell, index) => cell.id === occupied[index].id)) shuffled.push(shuffled.shift()!);
+    const photos = new Map(occupied.map((cell, index) => {
+      const source = shuffled[index];
+      return [cell.id, { assetId: source.assetId, cropZoom: source.cropZoom, cropX: source.cropX, cropY: source.cropY, fit: source.fit }];
+    }));
+    oneEdit((value) => ({ ...value, cells: value.cells.map((cell) => ({ ...cell, ...photos.get(cell.id) })) }));
+    setNotice("Photos shuffled. You can undo this change.");
   };
 
   const saveAsset = useCallback(async (file: File): Promise<CollageAsset> => {
@@ -370,13 +395,13 @@ export function CollageEditor() {
         slots = empty.map((cell) => cell.id);
         if (preferredEmptyId && slots.includes(preferredEmptyId)) slots = [preferredEmptyId, ...slots.filter((id) => id !== preferredEmptyId)];
         const missing = Math.min(added.length - slots.length, MAX_CELLS - current.cells.length);
-        if (missing > 0 && window.confirm(`There ${slots.length === 1 ? "is" : "are"} ${slots.length} empty cell(s). Add cells for more photos? This will rearrange the layout. You can undo it.`)) {
+        if (missing > 0 && window.confirm(`There are ${slots.length} empty cells. Add cells for more photos? ${layoutMode === "reflow" ? "This will rearrange existing cells." : "Existing positions will be kept."} You can undo it.`)) {
           const required = current.cells.length + missing;
           const columns = Math.min(6, Math.ceil(Math.sqrt(required)));
           const rows = Math.ceil(required / columns);
           const layout = { ...current.layout, type: "grid" as const, rows, columns };
           const next = { ...current, layout };
-          current = { ...next, cells: createGridCells(next, rows, columns, current.cells) };
+          current = { ...next, cells: layoutCells(next, layoutMode) };
           slots = [...slots, ...current.cells.filter((cell) => !compositionRef.current.cells.some((old) => old.id === cell.id)).map((cell) => cell.id)];
         }
       }
@@ -396,7 +421,7 @@ export function CollageEditor() {
       addingImagesRef.current = false;
       setBusy(null);
     }
-  }, [oneEdit, saveAsset, setSelectedId]);
+  }, [oneEdit, saveAsset, setSelectedId, layoutMode]);
 
   useEffect(() => {
     const pasteImages = (event: ClipboardEvent) => {
@@ -668,7 +693,7 @@ export function CollageEditor() {
     oneEdit((current) => {
       const canvas = { ...current.canvas, width, height };
       const next = { ...current, canvas };
-      const cells = current.layout.type === "grid" ? createGridCells(next, current.layout.rows, current.layout.columns, current.cells) : createDiagonalCells(next, current.cells.length, current.cells);
+      const cells = layoutCells(next, layoutMode);
       return { ...next, cells };
     });
     setError(null);
@@ -687,7 +712,14 @@ export function CollageEditor() {
 
   const renderLayoutControls = () => (
     <div className="space-y-6 p-4 sm:p-5">
-      <div><h2 className="text-sm font-semibold">Layout</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Choose a pattern, then adjust spacing or move cells on the canvas.</p></div>
+      <div><h2 className="text-sm font-semibold">Layout</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Choose how changes affect your existing cells.</p></div>
+      <fieldset className="space-y-2 rounded-[var(--radius-control)] border border-border p-3"><legend className="px-1 text-xs font-medium">When changing the layout</legend>
+        <label className="flex items-start gap-2 text-xs"><input type="radio" name="layout-mode" checked={layoutMode === "keep"} onChange={() => setLayoutMode("keep")} /><span><strong>Keep custom positions</strong><span className="mt-1 block text-muted-foreground">Existing cells stay where they are. Spacing, padding and templates apply when you reflow. New cells may overlap.</span></span></label>
+        <label className="flex items-start gap-2 text-xs"><input type="radio" name="layout-mode" checked={layoutMode === "reflow"} onChange={() => setLayoutMode("reflow")} /><span><strong>Reflow layout</strong><span className="mt-1 block text-muted-foreground">Changes reposition and resize cells, replacing custom geometry. You can undo each change.</span></span></label>
+        <Button variant="outline" size="sm" className="w-full" onClick={() => { if (window.confirm("Reflow the current layout? This replaces custom cell positions and sizes. You can undo it.")) changeLayout(compositionRef.current, "reflow"); }}>Reflow now</Button>
+      </fieldset>
+      <TemplateGallery composition={composition} assets={libraryAssets} onApply={applyTemplate} />
+      <Button variant="outline" size="sm" className="w-full" disabled={composition.cells.filter((cell) => cell.assetId).length < 2} onClick={shufflePhotos}>Shuffle photos</Button>
       <div className="grid grid-cols-2 gap-2">
         <Button variant={composition.layout.type === "grid" ? "secondary" : "outline"} className="h-auto flex-col gap-1 py-3" onClick={() => setLayoutType("grid")}><Grid2X2 className="size-4" /><span className="text-xs">Grid</span></Button>
         <Button variant={composition.layout.type === "diagonal" ? "secondary" : "outline"} className="h-auto flex-col gap-1 py-3" onClick={() => setLayoutType("diagonal")}><span className="text-lg leading-none">▨</span><span className="text-xs">Diagonal tiles</span></Button>
@@ -698,7 +730,7 @@ export function CollageEditor() {
           <NumberField label="Columns" value={composition.layout.columns} min={1} max={6} onChange={(columns) => setGridSize(composition.layout.rows, columns)} />
         </div>
         <div className="space-y-2"><span className="text-xs font-medium">Quick layouts</span><div className="grid grid-cols-4 gap-1.5">{[[2, 2], [2, 3], [2, 4], [3, 3], [3, 2], [3, 4], [4, 2], [4, 3]].map(([rows, columns]) => <Button key={`${rows}x${columns}`} size="sm" variant={composition.layout.rows === rows && composition.layout.columns === columns ? "secondary" : "outline"} className="px-1 text-xs" onClick={() => setGridSize(rows, columns)}>{rows} × {columns}</Button>)}</div></div>
-      </> : <div className="rounded-[var(--radius-control)] bg-muted/60 p-3 text-xs leading-5 text-muted-foreground">A repeating diagonal tile pattern. Drag any tile to make a custom arrangement.</div>}
+      </> : composition.layout.type === "diagonal" ? <div className="rounded-[var(--radius-control)] bg-muted/60 p-3 text-xs leading-5 text-muted-foreground">A repeating tile pattern. Drag any tile to make a custom arrangement.</div> : <p className="text-xs text-muted-foreground">The selected template sets the cell count and arrangement when reflowed.</p>}
       {composition.layout.type === "grid" && <Button variant="outline" size="sm" className="w-full" onClick={addGridRow} disabled={composition.cells.length >= MAX_CELLS}>{composition.layout.rows < 6 ? "Add row" : "Add column"}</Button>}
       <RangeField label="Cell spacing" value={composition.layout.gap} min={0} max={120} format={(value) => `${Math.round(value)} px`} onChange={(gap) => patchLayout({ gap })} onStart={beginEdit} onEnd={endEdit} />
       <RangeField label="Outer padding" value={composition.layout.padding} min={0} max={300} format={(value) => `${Math.round(value)} px`} onChange={(padding) => patchLayout({ padding })} onStart={beginEdit} onEnd={endEdit} />
