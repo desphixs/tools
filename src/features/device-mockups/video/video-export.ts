@@ -18,6 +18,28 @@ function recorderMime(container: VideoContainer, audio: boolean) {
   return choices.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 
+function waitForAudio(context: AudioContext, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", aborted); };
+    const aborted = () => { cleanup(); reject(new Error("Video export cancelled.")); };
+    const timer = setTimeout(() => { cleanup(); reject(new Error("Audio could not start. Turn off audio or try another browser.")); }, 10000);
+    signal.addEventListener("abort", aborted, { once: true });
+    void context.resume().then(() => { cleanup(); if (context.state === "running") resolve(); else reject(new Error("Audio could not start. Turn off audio or try another browser.")); }, () => { cleanup(); reject(new Error("Audio could not start. Turn off audio or try another browser.")); });
+    if (signal.aborted) aborted();
+  });
+}
+
+function startPlayback(video: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", aborted); };
+    const aborted = () => { cleanup(); reject(new Error("Video export cancelled.")); };
+    const timer = setTimeout(() => { cleanup(); reject(new Error("Playback could not start. Try another browser or video.")); }, 10000);
+    signal.addEventListener("abort", aborted, { once: true });
+    void video.play().then(() => { cleanup(); resolve(); }, () => { cleanup(); reject(new Error("Playback could not start. Try another browser or video.")); });
+    if (signal.aborted) aborted();
+  });
+}
+
 export async function exportMockupVideo(options: {
   blob: Blob; template: MockupTemplate; scene: LoadedMockupImage; layers: MockupLayers; composition: MockupComposition;
   start: number; end: number; container: VideoContainer; includeAudio: boolean; signal: AbortSignal; onProgress: (fraction: number) => void;
@@ -30,13 +52,14 @@ export async function exportMockupVideo(options: {
   const Context = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (options.includeAudio && !Context) throw new Error("Audio export is not supported in this browser. Turn off audio or try another browser.");
   const audioContext = options.includeAudio && Context ? new Context() : null;
-  const audioReady = audioContext ? audioContext.resume() : Promise.resolve();
+  const audioReady = audioContext ? waitForAudio(audioContext, options.signal) : Promise.resolve();
   let source: VideoSource | null = null;
   let stream: MediaStream | null = null;
   let audioSource: MediaElementAudioSourceNode | null = null;
   let recorder: MediaRecorder | null = null;
   let cancelFrames = () => {};
   let watchdog: ReturnType<typeof setInterval> | undefined;
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
   let abort = () => {};
   let hidden = () => {};
   try {
@@ -60,7 +83,7 @@ export async function exportMockupVideo(options: {
       for (const track of destination.stream.getAudioTracks()) stream.addTrack(track);
       if (!stream.getAudioTracks().length) throw new Error("Audio capture is unavailable. Turn off audio or try another browser.");
     }
-    await video.play();
+    await startPlayback(video, options.signal);
     if (options.signal.aborted) throw new Error("Video export cancelled.");
     if (document.hidden) throw new Error("Keep this tab visible while exporting video.");
     draw();
@@ -69,8 +92,14 @@ export async function exportMockupVideo(options: {
     const chunks: Blob[] = [];
     let bytes = 0;
     let failure: Error | null = null;
-    const stop = (error?: Error) => { if (error && !failure) failure = error; if (currentRecorder.state !== "inactive") currentRecorder.stop(); };
+    let rejectFinished: (error: Error) => void = () => {};
+    const stop = (error?: Error) => {
+      if (error && !failure) failure = error;
+      if (currentRecorder.state !== "inactive") { try { currentRecorder.stop(); } catch { failure ??= new Error("The video encoder could not stop. Try another browser."); } }
+      if (!stopTimer) stopTimer = setTimeout(() => rejectFinished(failure ?? new Error("The video encoder did not finish. Try another browser.")), 8000);
+    };
     const finished = new Promise<Blob>((resolve, reject) => {
+      rejectFinished = reject;
       currentRecorder.ondataavailable = (event) => {
         if (!event.data.size) return;
         bytes += event.data.size;
@@ -78,7 +107,14 @@ export async function exportMockupVideo(options: {
         chunks.push(event.data);
       };
       currentRecorder.onerror = () => stop(new Error("Video encoding failed. Try a smaller output or another browser."));
-      currentRecorder.onstop = () => failure ? reject(failure) : chunks.length ? resolve(new Blob(chunks, { type: currentRecorder.mimeType || mimeType })) : reject(new Error("The browser produced an empty video. Try another format or browser."));
+      currentRecorder.onstop = () => {
+        if (stopTimer) clearTimeout(stopTimer);
+        const actualType = currentRecorder.mimeType || mimeType;
+        if (failure) reject(failure);
+        else if (!chunks.length) reject(new Error("The browser produced an empty video. Try another format or browser."));
+        else if (!actualType.toLowerCase().startsWith(`video/${options.container}`)) reject(new Error("The browser could not encode the selected format. Choose another format."));
+        else resolve(new Blob(chunks, { type: actualType }));
+      };
     });
     abort = () => stop(new Error("Video export cancelled."));
     hidden = () => { if (document.hidden) stop(new Error("Keep this tab visible while exporting video and try again.")); };
@@ -88,6 +124,7 @@ export async function exportMockupVideo(options: {
     video.onerror = () => stop(new Error("The source video could not be decoded during export."));
     currentRecorder.start(250);
     if (options.signal.aborted) abort();
+    if (document.hidden) hidden();
     const started = performance.now();
     let lastAdvance = started;
     let lastTime = video.currentTime;
@@ -108,10 +145,10 @@ export async function exportMockupVideo(options: {
     }, 250);
     return await finished;
   } finally {
-    cancelFrames(); if (watchdog) clearInterval(watchdog);
+    cancelFrames(); if (watchdog) clearInterval(watchdog); if (stopTimer) clearTimeout(stopTimer);
     options.signal.removeEventListener("abort", abort); document.removeEventListener("visibilitychange", hidden);
-    if (recorder && recorder.state !== "inactive") recorder.stop();
-    if (source) releaseVideoSource(source);
+    if (recorder && recorder.state !== "inactive") { try { recorder.stop(); } catch { /* The encoder may already be stopping. */ } }
+    if (source) { source.video.onended = null; source.video.onerror = null; releaseVideoSource(source); }
     stream?.getTracks().forEach((track) => track.stop());
     audioSource?.disconnect();
     if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);

@@ -77,4 +77,5 @@ export function renderOutput(canvas: HTMLCanvasElement, template: MockupTemplate
   }
   ctx.drawImage(image, layout.x, layout.y, layout.width, layout.height);
   ctx.restore();
+  image.width = 1; image.height = 1;
 }

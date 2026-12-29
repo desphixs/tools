@@ -25,7 +25,7 @@ export async function loadVideoSource(blob: Blob, signal?: AbortSignal): Promise
       video.src = url; video.load();
       if (signal?.aborted) aborted();
     });
-    if (!Number.isFinite(video.duration) || video.duration <= 0 || video.duration > MAX_SOURCE_SECONDS) throw new Error("Choose a video with a duration of up to 10 minutes.");
+    if (!Number.isFinite(video.duration) || video.duration < 0.2 || video.duration > MAX_SOURCE_SECONDS) throw new Error("Choose a video between 0.2 seconds and 10 minutes long.");
     if (!video.videoWidth || !video.videoHeight || video.videoWidth > MAX_VIDEO_SIDE || video.videoHeight > MAX_VIDEO_SIDE || video.videoWidth * video.videoHeight > MAX_VIDEO_PIXELS) throw new Error("Choose a video up to 3840 pixels per side and 8.3 megapixels.");
     return { video, url, width: video.videoWidth, height: video.videoHeight, duration: video.duration };
   } catch (error) { video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url); throw error; }
@@ -37,7 +37,7 @@ export function releaseVideoSource(source: VideoSource) {
 
 export async function seekVideo(video: HTMLVideoElement, time: number, signal?: AbortSignal) {
   if (signal?.aborted) throw new Error("Video export cancelled.");
-  if (Math.abs(video.currentTime - time) < 0.01 && video.readyState >= 2) return;
+  if (Math.abs(video.currentTime - time) < 0.01 && video.readyState >= 2 && !video.seeking) return;
   await new Promise<void>((resolve, reject) => {
     const cleanup = () => { clearTimeout(timer); video.removeEventListener("seeked", done); video.removeEventListener("error", failed); signal?.removeEventListener("abort", aborted); };
     const done = () => { cleanup(); resolve(); };
