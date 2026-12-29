@@ -30,6 +30,7 @@ import {
   MAX_SOURCE_PIXELS,
   MAX_UPLOAD_BYTES,
   createDefaultComposition,
+  normalizeComposition,
   validateComposition,
   validateMockupAsset,
   validateProjectFile,
@@ -43,11 +44,13 @@ import { MockupLibrary } from "./mockup-library";
 import { constrainCrop, cropLimits } from "./crop";
 import { CropPreview } from "./crop-preview";
 import { createSampleScreenshot } from "./sample-screenshot";
+import { BackgroundControls } from "./background-controls";
+import { OutputControls } from "./output-controls";
+import { hasTransparentBackground, outputLayout, outputSize, OUTPUT_PRESETS, renderOutput } from "./output";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
-import { loadMockupImage, renderMockup, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
+import { loadMockupImage, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 
 type EditorSnapshot = { composition: MockupComposition; asset: MockupAsset | null };
-type ExportFormat = "image/png" | "image/jpeg";
 
 const MAX_HISTORY = 60;
 const SUPPORTED_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -159,7 +162,6 @@ export function DeviceMockupsEditor() {
   const [recovery, setRecovery] = useState<MockupDraft | null>(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>("image/png");
   const [busy, setBusy] = useState<"export" | "project" | "sample" | null>(null);
   const [dirty, setDirty] = useState(false);
   const [historyAvailability, setHistoryAvailability] = useState({ canUndo: false, canRedo: false });
@@ -180,10 +182,11 @@ export function DeviceMockupsEditor() {
 
   const selectedTemplate = templates.find((template) => template.id === composition.templateId && template.version === composition.templateVersion) ?? null;
   const panLimits = selectedTemplate && asset ? cropLimits(selectedTemplate, asset, composition) : { x: 100, y: 100 };
+  const dimensions = selectedTemplate ? outputSize(selectedTemplate, composition) : null;
 
 
   const setSavedState = useCallback((next: MockupComposition, nextAsset: MockupAsset | null, markDirty: boolean) => {
-    next = constrainCrop(next, templates.find((item) => item.id === next.templateId && item.version === next.templateVersion) ?? null, nextAsset);
+    next = constrainCrop(normalizeComposition(next), templates.find((item) => item.id === next.templateId && item.version === next.templateVersion) ?? null, nextAsset);
     compositionRef.current = next;
     assetRef.current = nextAsset;
     dirtyRef.current = markDirty;
@@ -401,8 +404,9 @@ export function DeviceMockupsEditor() {
     // resolution. Export renders independently at the requested full size.
     const frame = window.requestAnimationFrame(() => {
       try {
-        const previewScale = Math.min(1, 1100 / Math.max(selectedTemplate.sceneWidth, selectedTemplate.sceneHeight));
-        renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, composition, !previewMode, previewScale, sceneLayers);
+        const size = outputSize(selectedTemplate, composition);
+        const previewScale = Math.min(1, 1100 / Math.max(size.width, size.height));
+        renderOutput(canvas, selectedTemplate, sceneImage, screenshotImage, composition, sceneLayers, !previewMode, previewScale);
       } catch {
         setError("The mockup preview could not be rendered. Try another scene or screenshot.");
       }
@@ -438,7 +442,8 @@ export function DeviceMockupsEditor() {
 
   const selectTemplate = (template: MockupTemplate) => {
     finishHistoryGroup();
-    updateComposition({ templateId: template.id, templateVersion: template.version });
+    const transparent = template.supportsBackground && compositionRef.current.backgroundMode === "transparent";
+    updateComposition({ templateId: template.id, templateVersion: template.version, ...(transparent ? { outputFormat: "image/png" as const } : {}) });
   };
 
   const addImage = useCallback(async (file: File) => {
@@ -642,16 +647,21 @@ export function DeviceMockupsEditor() {
     setError(null);
     setExportOpen(false);
     try {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const canvas = document.createElement("canvas");
-      renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, compositionRef.current, false, compositionRef.current.outputScale, sceneLayers);
+      const settings = compositionRef.current;
+      const format = settings.outputFormat ?? "image/png";
+      if (format === "image/jpeg" && hasTransparentBackground(selectedTemplate, settings)) throw new Error("JPEG cannot preserve transparency. Choose PNG or an opaque background.");
+      renderOutput(canvas, selectedTemplate, sceneImage, screenshotImage, settings, sceneLayers);
+      if (typeof canvas.toBlob !== "function") throw new Error("Image download is not supported in this browser. Try a current browser.");
       const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob((result) => result ? resolve(result) : reject(new Error("The image could not be created.")), exportFormat, exportFormat === "image/jpeg" ? 0.92 : undefined);
+        canvas.toBlob((result) => !result ? reject(new Error("The image could not be created. Try a smaller output size.")) : result.type !== format ? reject(new Error("This browser does not support the selected format. Choose PNG or another browser.")) : resolve(result), format, format === "image/jpeg" ? settings.jpegQuality ?? 0.92 : undefined);
       });
-      const extension = exportFormat === "image/jpeg" ? "jpg" : "png";
+      const extension = format === "image/jpeg" ? "jpg" : "png";
       saveBlob(blob, `${selectedTemplate.id}.${extension}`);
       setNotice("Image downloaded.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The image could not be exported.");
+      setError(cause instanceof DOMException && cause.name === "SecurityError" ? "An image blocks export. Use a mockup with same-origin or CORS-enabled assets." : cause instanceof Error ? cause.message : "The image could not be exported. Try a smaller size or another browser.");
     } finally {
       setBusy(null);
     }
@@ -661,11 +671,19 @@ export function DeviceMockupsEditor() {
     if (dirtyRef.current && !window.confirm("You have unsaved changes. Leave this editor?")) event.preventDefault();
   };
 
+  const scenePoint = (clientX: number, clientY: number, rect: DOMRect, template: MockupTemplate) => {
+    const size = outputSize(template, compositionRef.current);
+    const layout = outputLayout(template, compositionRef.current, size.width, size.height);
+    return {
+      x: (((clientX - rect.left) / Math.max(1, rect.width)) * size.width - layout.x) / layout.width,
+      y: (((clientY - rect.top) / Math.max(1, rect.height)) * size.height - layout.y) / layout.height,
+    };
+  };
+
   const handleScreenPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (previewMode || !assetRef.current || !selectedTemplate || event.button !== 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / Math.max(1, rect.width);
-    const y = (event.clientY - rect.top) / Math.max(1, rect.height);
+    const { x, y } = scenePoint(event.clientX, event.clientY, rect, selectedTemplate);
     if (!pointInsideQuad(x, y, selectedTemplate.screenCorners)) return;
     event.preventDefault();
     beginHistoryGroup();
@@ -678,15 +696,16 @@ export function DeviceMockupsEditor() {
     const previous = pointerRef.current;
     if (!previous || !selectedTemplate) {
       const rect = event.currentTarget.getBoundingClientRect();
-      const x = (event.clientX - rect.left) / Math.max(1, rect.width);
-      const y = (event.clientY - rect.top) / Math.max(1, rect.height);
-      event.currentTarget.style.cursor = !previewMode && assetRef.current && selectedTemplate && pointInsideQuad(x, y, selectedTemplate.screenCorners) ? "grab" : "default";
+      const point = selectedTemplate ? scenePoint(event.clientX, event.clientY, rect, selectedTemplate) : null;
+      event.currentTarget.style.cursor = !previewMode && assetRef.current && selectedTemplate && point && pointInsideQuad(point.x, point.y, selectedTemplate.screenCorners) ? "grab" : "default";
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
     const bounds = screenBounds(selectedTemplate);
-    const changeX = ((event.clientX - previous.x) / Math.max(1, rect.width * bounds.width)) * 100;
-    const changeY = ((event.clientY - previous.y) / Math.max(1, rect.height * bounds.height)) * 100;
+    const size = outputSize(selectedTemplate, compositionRef.current);
+    const layout = outputLayout(selectedTemplate, compositionRef.current, size.width, size.height);
+    const changeX = ((event.clientX - previous.x) / Math.max(1, rect.width * layout.width / size.width * bounds.width)) * 100;
+    const changeY = ((event.clientY - previous.y) / Math.max(1, rect.height * layout.height / size.height * bounds.height)) * 100;
     pointerRef.current = { x: event.clientX, y: event.clientY };
     updateComposition({
       panX: clamp(compositionRef.current.panX + changeX, -100, 100),
@@ -697,9 +716,8 @@ export function DeviceMockupsEditor() {
   const handleScreenPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
     pointerRef.current = null;
     const rect = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / Math.max(1, rect.width);
-    const y = (event.clientY - rect.top) / Math.max(1, rect.height);
-    event.currentTarget.style.cursor = !previewMode && assetRef.current && selectedTemplate && pointInsideQuad(x, y, selectedTemplate.screenCorners) ? "grab" : "default";
+    const point = selectedTemplate ? scenePoint(event.clientX, event.clientY, rect, selectedTemplate) : null;
+    event.currentTarget.style.cursor = !previewMode && assetRef.current && selectedTemplate && point && pointInsideQuad(point.x, point.y, selectedTemplate.screenCorners) ? "grab" : "default";
     finishHistoryGroup();
   };
 
@@ -737,7 +755,7 @@ export function DeviceMockupsEditor() {
       onPointerCancel={handleScreenPointerUp}
       onKeyDown={handleCanvasKeyDown}
       className={`block max-h-[60vh] max-w-full rounded-[var(--radius-control)] object-contain shadow-[var(--shadow-card)] outline-none focus-visible:ring-2 focus-visible:ring-ring xl:max-h-full ${asset && !previewMode ? "touch-none" : ""}`}
-      style={{ width: "auto", height: "auto", aspectRatio: `${selectedTemplate.sceneWidth}/${selectedTemplate.sceneHeight}` }}
+      style={{ width: "auto", height: "auto", aspectRatio: dimensions ? `${dimensions.width}/${dimensions.height}` : undefined }}
     />
   ) : (
     <div className="flex aspect-[3/2] w-full max-w-3xl flex-col items-center justify-center rounded-[var(--radius-card)] border border-border bg-card p-8 text-center shadow-[var(--shadow-card)]">
@@ -804,7 +822,7 @@ export function DeviceMockupsEditor() {
         <section className="order-1 flex min-h-[48vh] flex-col bg-workspace xl:order-2 xl:min-h-0" aria-label="Mockup preview">
           <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 text-xs text-muted-foreground">
             <span className="truncate">{selectedTemplate?.name ?? "Preview"}</span>
-            <span className="shrink-0 tabular-nums">{selectedTemplate ? `${selectedTemplate.sceneWidth * composition.outputScale} × ${selectedTemplate.sceneHeight * composition.outputScale}` : ""}</span>
+            <span className="shrink-0 tabular-nums">{dimensions ? `${dimensions.width} × ${dimensions.height}` : ""}</span>
           </div>
           <div
             onDragEnter={(event) => { event.preventDefault(); setDraggingFile(true); }}
@@ -927,13 +945,12 @@ export function DeviceMockupsEditor() {
             </details>}
 
             {selectedTemplate && <details className="border-t border-border pt-5">
-              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Output size</summary>
-              <div className="mt-4 space-y-3"><p className="text-xs text-muted-foreground">Choose the scene size or twice its pixel dimensions.</p>
-              <div className="grid grid-cols-2 gap-2">
-                <Button variant={composition.outputScale === 1 ? "secondary" : "outline"} size="sm" aria-pressed={composition.outputScale === 1} onClick={() => updateComposition({ outputScale: 1 })}>1×</Button>
-                <Button variant={composition.outputScale === 2 ? "secondary" : "outline"} size="sm" aria-pressed={composition.outputScale === 2} onClick={() => updateComposition({ outputScale: 2 })}>2×</Button>
-              </div>
-              </div>
+              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Background</summary>
+              <div className="mt-4"><BackgroundControls template={selectedTemplate} composition={composition} onChange={updateComposition} /></div>
+            </details>}
+            {selectedTemplate && <details className="border-t border-border pt-5">
+              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Output size and placement</summary>
+              <div className="mt-4"><OutputControls template={selectedTemplate} composition={composition} onChange={updateComposition} onBegin={beginHistoryGroup} onEnd={finishHistoryGroup} /></div>
             </details>}
           </div>
 
@@ -947,7 +964,7 @@ export function DeviceMockupsEditor() {
       </div>}
 
       <Dialog open={Boolean(recovery)} onOpenChange={(open) => { if (!open) discardDraft(); }}>
-        <DialogContent>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Recover previous draft?</DialogTitle>
             <DialogDescription>A local draft is available from this browser. Browser storage can be cleared, so download a project file to keep a separate copy.</DialogDescription>
@@ -960,23 +977,25 @@ export function DeviceMockupsEditor() {
       </Dialog>
 
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Export image</DialogTitle>
-            <DialogDescription>{selectedTemplate ? `${selectedTemplate.sceneWidth * composition.outputScale} × ${selectedTemplate.sceneHeight * composition.outputScale} pixels` : "Choose a mockup before exporting."}</DialogDescription>
+            <DialogDescription>{dimensions ? `${dimensions.width} × ${dimensions.height} pixels` : "Choose a mockup before exporting."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="export-format">File format</Label>
-              <Select value={exportFormat} onValueChange={(value) => setExportFormat(value as ExportFormat)}>
+              <Select value={composition.outputFormat ?? "image/png"} onValueChange={(value) => updateComposition({ outputFormat: value as NonNullable<MockupComposition["outputFormat"]> })}>
                 <SelectTrigger id="export-format" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="image/png">PNG</SelectItem>
-                  <SelectItem value="image/jpeg">JPEG</SelectItem>
+                  <SelectItem value="image/jpeg" disabled={Boolean(selectedTemplate && hasTransparentBackground(selectedTemplate, composition))}>JPEG</SelectItem>
                 </SelectContent>
               </Select>
             </div>
-            {exportFormat === "image/jpeg" && <p className="text-xs leading-5 text-muted-foreground">JPEG uses 92% quality. The scene background is already opaque.</p>}
+            {composition.outputFormat === "image/jpeg" && <label className="block space-y-2 text-xs text-muted-foreground"><span className="flex justify-between"><span>JPEG quality</span><span>{Math.round((composition.jpegQuality ?? 0.92) * 100)}%</span></span><input type="range" min="0.5" max="1" step="0.01" value={composition.jpegQuality ?? 0.92} onPointerDown={beginHistoryGroup} onPointerUp={finishHistoryGroup} onPointerCancel={finishHistoryGroup} onKeyDown={beginHistoryGroup} onKeyUp={finishHistoryGroup} onBlur={finishHistoryGroup} onChange={(event) => updateComposition({ jpegQuality: Number(event.target.value) }, true)} className="w-full accent-primary" /></label>}
+            {selectedTemplate && hasTransparentBackground(selectedTemplate, composition) && <p className="text-xs text-muted-foreground">PNG preserves the transparent background.</p>}
+            {selectedTemplate && <OutputControls template={selectedTemplate} composition={composition} onChange={updateComposition} onBegin={beginHistoryGroup} onEnd={finishHistoryGroup} />}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setExportOpen(false)}>Cancel</Button>

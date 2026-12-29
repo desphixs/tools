@@ -72,10 +72,18 @@ const bundledCatalog: MockupCatalog = {
 };
 
 export function listMockupTemplates() {
-  return bundledCatalog.list();
+  return bundledCatalog.list().then(async (items) => {
+    const { listCustomTemplates } = await import("./custom-templates");
+    const custom = await listCustomTemplates().catch(() => []);
+    return [...items, ...custom];
+  });
 }
 
-export function getMockupTemplate(id: string, version?: number) {
+export async function getMockupTemplate(id: string, version?: number) {
+  if (id.startsWith("custom-")) {
+    const { listCustomTemplates } = await import("./custom-templates");
+    return (await listCustomTemplates()).find((item) => item.id === id && (version === undefined || item.version === version)) ?? null;
+  }
   return bundledCatalog.get(id, version);
 }
 

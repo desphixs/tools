@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Heart, Search } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { MockupCategory, MockupTemplate } from "./model";
 
@@ -41,6 +42,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
   return <aside id="mockup-library" className="order-3 min-w-0 scroll-mt-4 border-t border-border bg-background xl:order-1 xl:flex xl:min-h-0 xl:flex-col xl:border-r xl:border-t-0" aria-label="Mockup library">
     <div className="space-y-3 border-b border-border px-4 py-4">
       <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Mockups</h2><button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)} className={`rounded-[var(--radius-control)] border px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-ring ${favoritesOnly ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground"}`}><Heart aria-hidden="true" className={`mr-1 inline size-3 ${favoritesOnly ? "fill-current" : ""}`} /> Favorites</button></div>
+      <Link href="/tools/device-mockups/custom" className="inline-block text-xs text-primary underline underline-offset-2">Create or manage custom mockups</Link>
       <label className="relative block"><span className="sr-only">Search mockups</span><Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mockups" className="w-full rounded-[var(--radius-control)] border border-border bg-background py-2 pl-8 pr-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
       <div className="grid grid-cols-2 gap-2">
         <label className="sr-only" htmlFor="mockup-category">Device</label><select id="mockup-category" className={selectClass} value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">All devices</option>{categories.map((item) => <option key={item} value={item}>{labels[item]}</option>)}</select>
@@ -57,7 +59,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
         return <div key={`${item.id}@${item.version}`} className={`relative min-w-0 overflow-hidden rounded-[var(--radius-control)] border ${active ? "border-primary bg-accent/40" : "border-border bg-card"}`}>
           <button type="button" aria-pressed={active} onClick={() => onSelect(item)} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
             <span className="relative block aspect-[16/10] overflow-hidden bg-muted">{broken.includes(item.previewSrc) ? <span className="flex size-full items-center justify-center text-xs text-muted-foreground">Preview unavailable</span> : <img src={item.previewSrc} alt="" loading="lazy" decoding="async" onError={() => setBroken((current) => [...current, item.previewSrc])} className="size-full object-contain" />}{active && <span className="absolute left-2 top-2 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="size-3" /></span>}</span>
-            <span className="block px-2.5 py-2"><span className="block truncate text-xs font-medium">{item.name}</span><span className="mt-0.5 block text-[11px] text-muted-foreground">{labels[item.category]} · {item.orientation}</span></span>
+            <span className="block px-2.5 py-2"><span className="block truncate text-xs font-medium">{item.name}</span><span className="mt-0.5 block text-[11px] text-muted-foreground">{item.id.startsWith("custom-") ? "Custom · " : ""}{labels[item.category]} · {item.orientation}</span></span>
           </button>
           <button type="button" aria-label={`${favorites.includes(item.id) ? "Remove" : "Add"} ${item.name} ${favorites.includes(item.id) ? "from" : "to"} favorites`} aria-pressed={favorites.includes(item.id)} onClick={() => toggleFavorite(item.id)} className="absolute right-2 top-2 rounded-full border border-border bg-background p-1.5 text-foreground focus-visible:outline-2 focus-visible:outline-ring"><Heart aria-hidden="true" className={`size-4 ${favorites.includes(item.id) ? "fill-current" : ""}`} /></button>
         </div>;
