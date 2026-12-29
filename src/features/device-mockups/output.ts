@@ -55,7 +55,8 @@ export function renderOutput(canvas: HTMLCanvasElement, template: MockupTemplate
   }
   const image = document.createElement("canvas");
   renderMockup(image, template, scene, screenshot, composition, showGuide, layout.width / template.sceneWidth, layers, Boolean(template.supportsBackground));
-  canvas.width = width; canvas.height = height;
+  // Preserve an existing canvas stream when consecutive video frames have the same size.
+  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
   const ctx = canvas.getContext("2d", { alpha: true });
   if (!ctx) throw new Error("Image rendering is not available in this browser.");
   ctx.clearRect(0, 0, width, height);
