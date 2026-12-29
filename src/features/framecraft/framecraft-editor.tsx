@@ -57,7 +57,7 @@ import {
   validateComposition,
 } from "./model";
 import { framecraftStorage, blobToDataUrl, createAssetId, dataUrlToBlob } from "./storage";
-import { hitTestScreenshot, renderComposition, type LoadedImage, type ScreenshotResizeEdge } from "./render";
+import { createCompositionRenderCache, hitTestScreenshot, renderComposition, type LoadedImage, type ScreenshotResizeEdge } from "./render";
 import { RangeControl, SelectField } from "./components/editor-controls";
 import { BackgroundControls } from "./components/background-controls";
 import { CanvasControls } from "./components/canvas-controls";
@@ -209,6 +209,7 @@ export function FramecraftEditor() {
   const [videoTime, setVideoTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
   const [videoQuality, setVideoQuality] = useState("high");
+  const [videoFrameRate, setVideoFrameRate] = useState<30 | 60>(30);
   const [videoTrim, setVideoTrim] = useState<{ id: string; start: number; end: number } | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const volatileAssetsRef = useRef(new Map<string, FramecraftAsset>());
@@ -369,12 +370,13 @@ export function FramecraftEditor() {
     let cancelled = false;
     async function receiveRecording() {
       try {
-        const handoff: { id: string; crop: RecordingCrop } = JSON.parse(raw!);
+        const handoff: { id: string; crop: RecordingCrop; frameRate?: number } = JSON.parse(raw!);
         const { id, crop } = handoff;
         if (typeof id !== "string" || !crop || !Number.isInteger(crop.width) || !Number.isInteger(crop.height) || crop.width < 200 || crop.height < 200 || crop.width > 3840 || crop.height > 3840 || crop.width * crop.height > 8294400 || !Number.isFinite(crop.x) || !Number.isFinite(crop.y) || crop.x < 0 || crop.x > 100 || crop.y < 0 || crop.y > 100) throw new Error("The recording settings are invalid.");
         const asset = await framecraftStorage.getAsset(id);
         if (!asset || !VIDEO_TYPES.includes(asset.mimeType)) throw new Error("The recording is no longer available. Import it from your device instead.");
         if (cancelled) return;
+        setVideoFrameRate(handoff.frameRate === 60 ? 60 : 30);
         setCurrent(cropComposition(id, asset.width, asset.height, crop, true));
         setRecovery(null); setAssetRevision((value) => value + 1); setNotice("Recording ready to style.");
         sessionStorage.removeItem(HANDOFF_KEY);
@@ -441,9 +443,10 @@ export function FramecraftEditor() {
       const pixelBudgetScale = Math.sqrt(MAX_CANVAS_PIXELS / (width * height));
       const dimensionLimitScale = (MAX_CANVAS_DIMENSION * 2) / Math.max(width, height);
       const previewScale = Math.max(1, Math.min(requestedScale, pixelBudgetScale, dimensionLimitScale));
-      const draw = () => renderComposition(canvas, composition, images, !preview && !compare && activeLayer === "screenshot", compare, undefined, showGuides, selectionColor, previewScale, showScreenshotOutline, showResizeHandle);
-      draw();
       const source = composition.screenshot.assetId ? images.get(composition.screenshot.assetId)?.image : undefined;
+      const cache = source instanceof HTMLVideoElement && !compare ? createCompositionRenderCache(composition, images, previewScale) : undefined;
+      const draw = () => renderComposition(canvas, composition, images, !preview && !compare && activeLayer === "screenshot", compare, undefined, showGuides, selectionColor, previewScale, showScreenshotOutline, showResizeHandle, cache);
+      draw();
       if (source instanceof HTMLVideoElement) {
         let cancelFrames = () => {};
         const startFrames = () => { cancelFrames(); cancelFrames = scheduleVideoFrames(source, draw); };
@@ -841,7 +844,7 @@ export function FramecraftEditor() {
     try {
       const asset = await framecraftStorage.getAsset(id).catch(() => undefined) ?? volatileAssetsRef.current.get(id);
       if (!asset) throw new Error("The source video is missing. Add it again.");
-      const blob = await exportStyledVideo({ blob: asset.blob, assetId: id, composition: compositionRef.current, images, bitsPerSecond: videoQuality === "high" ? 8_000_000 : videoQuality === "medium" ? 4_000_000 : 2_000_000, startTime: trim?.start, endTime: trim?.end, signal: controller.signal });
+      const blob = await exportStyledVideo({ blob: asset.blob, assetId: id, composition: compositionRef.current, images, bitsPerSecond: (videoQuality === "high" ? 8_000_000 : videoQuality === "medium" ? 4_000_000 : 2_000_000) * videoFrameRate / 30, frameRate: videoFrameRate, startTime: trim?.start, endTime: trim?.end, signal: controller.signal });
       downloadBlob(blob, `framecraft-video.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       setExportDialogOpen(false); setNotice("Video downloaded.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The video could not be exported."); }
@@ -1432,7 +1435,7 @@ export function FramecraftEditor() {
       <Dialog open={exportDialogOpen} onOpenChange={(open) => { if (!busy) setExportDialogOpen(open); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Export {sourceVideo ? "video" : "image"}</DialogTitle><DialogDescription>{composition.canvas.width * (sourceVideo ? 1 : selectedExportScale)} &times; {composition.canvas.height * (sourceVideo ? 1 : selectedExportScale)} pixels. Your file is processed on this device.</DialogDescription></DialogHeader>
-          {sourceVideo ? <div className="space-y-4"><SelectField label="Video quality" value={videoQuality} options={[["high", "High"], ["medium", "Medium"], ["low", "Low"]]} onChange={setVideoQuality} />{videoDuration > 0 && composition.screenshot.assetId && <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label htmlFor="trim-start">Start (seconds)</Label><Input id="trim-start" type="number" min={0} max={videoDuration} step={0.1} value={videoTrim?.id === composition.screenshot.assetId ? videoTrim.start : 0} onChange={(event) => setVideoTrim({ id: composition.screenshot.assetId!, start: Number(event.target.value), end: videoTrim?.id === composition.screenshot.assetId ? videoTrim.end : videoDuration })} /></div><div className="space-y-2"><Label htmlFor="trim-end">End (seconds)</Label><Input id="trim-end" type="number" min={0} max={videoDuration} step={0.1} value={videoTrim?.id === composition.screenshot.assetId ? videoTrim.end : Math.floor(videoDuration * 100) / 100} onChange={(event) => setVideoTrim({ id: composition.screenshot.assetId!, start: videoTrim?.id === composition.screenshot.assetId ? videoTrim.start : 0, end: Number(event.target.value) })} /></div></div>}<p className="text-xs text-muted-foreground">Export runs in real time. Keep this tab visible until it finishes. The browser chooses WebM or MP4.</p></div> : <div className="space-y-4">
+          {sourceVideo ? <div className="space-y-4"><SelectField label="Video quality" value={videoQuality} options={[["high", "High"], ["medium", "Medium"], ["low", "Low"]]} onChange={setVideoQuality} /><SelectField label="Frame rate" value={String(videoFrameRate)} options={[["30", "30 fps"], ["60", "60 fps"]]} onChange={(value) => setVideoFrameRate(value === "60" ? 60 : 30)} /><p className="text-xs text-muted-foreground">Choose 60 fps for a 60 fps source. It uses more processing power.</p>{videoDuration > 0 && composition.screenshot.assetId && <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label htmlFor="trim-start">Start (seconds)</Label><Input id="trim-start" type="number" min={0} max={videoDuration} step={0.1} value={videoTrim?.id === composition.screenshot.assetId ? videoTrim.start : 0} onChange={(event) => setVideoTrim({ id: composition.screenshot.assetId!, start: Number(event.target.value), end: videoTrim?.id === composition.screenshot.assetId ? videoTrim.end : videoDuration })} /></div><div className="space-y-2"><Label htmlFor="trim-end">End (seconds)</Label><Input id="trim-end" type="number" min={0} max={videoDuration} step={0.1} value={videoTrim?.id === composition.screenshot.assetId ? videoTrim.end : Math.floor(videoDuration * 100) / 100} onChange={(event) => setVideoTrim({ id: composition.screenshot.assetId!, start: videoTrim?.id === composition.screenshot.assetId ? videoTrim.start : 0, end: Number(event.target.value) })} /></div></div>}<p className="text-xs text-muted-foreground">Export runs in real time. Keep this tab visible until it finishes. The browser chooses WebM or MP4.</p></div> : <div className="space-y-4">
             <SelectField label="File format" value={exportFormat} options={[["png", "PNG ? transparency supported"], ["jpeg", "JPEG ? white background"]]} onChange={(value) => setExportFormat(value as "png" | "jpeg")} />
             <SelectField label="Export resolution" value={String(selectedExportScale)} options={canExport2x ? [["1", "1x - canvas size"], ["2", "2x - double resolution"]] : [["1", "1x - canvas size"]]} onChange={(value) => setExportScale(value === "2" ? 2 : 1)} />
             {!canExport2x && <p className="text-xs leading-5 text-muted-foreground">2? export is unavailable at this canvas size because it would exceed the 16-megapixel limit.</p>}

@@ -117,6 +117,26 @@ function drawBackground(ctx: CanvasRenderingContext2D, composition: Composition,
   }
 }
 
+function drawScreenshotShadow(ctx: CanvasRenderingContext2D, settings: ScreenshotSettings) {
+  if (!settings.shadowEnabled || settings.shadowOpacity <= 0) return;
+  const { x, y, width, height, rotation } = settings;
+  ctx.save();
+  ctx.translate(x + width / 2, y + height / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  ctx.globalAlpha = settings.shadowOpacity / 100;
+  ctx.fillStyle = settings.shadowColor;
+  ctx.shadowColor = settings.shadowColor;
+  ctx.shadowBlur = settings.shadowBlur;
+  ctx.shadowOffsetX = settings.shadowX;
+  ctx.shadowOffsetY = settings.shadowY;
+  const shadowWidth = settings.shadowWidth ?? width;
+  const shadowHeight = settings.shadowHeight ?? height;
+  const spread = settings.shadowSpread;
+  roundedRectPath(ctx, -shadowWidth / 2 - spread, -shadowHeight / 2 - spread, shadowWidth + spread * 2, shadowHeight + spread * 2, settings.cornerRadius + spread);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawScreenshot(ctx: CanvasRenderingContext2D, settings: ScreenshotSettings, loaded: LoadedImage | undefined, selected: boolean, selectionColor: string, showSelectionOutline: boolean, showResizeHandle: boolean) {
   if (!settings.assetId || !loaded) return;
   const { x, y, width, height, rotation } = settings;
@@ -126,30 +146,6 @@ function drawScreenshot(ctx: CanvasRenderingContext2D, settings: ScreenshotSetti
   ctx.translate(cx, cy);
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.globalAlpha = settings.opacity / 100;
-
-  roundedRectPath(ctx, -width / 2, -height / 2, width, height, settings.cornerRadius);
-  if (settings.shadowEnabled && settings.shadowOpacity > 0) {
-    ctx.save();
-    ctx.globalAlpha = settings.shadowOpacity / 100;
-    ctx.fillStyle = settings.shadowColor;
-    ctx.shadowColor = settings.shadowColor;
-    ctx.shadowBlur = settings.shadowBlur;
-    ctx.shadowOffsetX = settings.shadowX;
-    ctx.shadowOffsetY = settings.shadowY;
-    const shadowWidth = settings.shadowWidth ?? width;
-    const shadowHeight = settings.shadowHeight ?? height;
-    const spread = settings.shadowSpread;
-    roundedRectPath(
-      ctx,
-      -shadowWidth / 2 - spread,
-      -shadowHeight / 2 - spread,
-      shadowWidth + spread * 2,
-      shadowHeight + spread * 2,
-      settings.cornerRadius + spread,
-    );
-    ctx.fill();
-    ctx.restore();
-  }
 
   roundedRectPath(ctx, -width / 2, -height / 2, width, height, settings.cornerRadius);
   ctx.clip();
@@ -237,6 +233,35 @@ function drawScreenshot(ctx: CanvasRenderingContext2D, settings: ScreenshotSetti
   }
 }
 
+export type CompositionRenderCache = { background: HTMLCanvasElement; shadow?: HTMLCanvasElement };
+
+/** Cache static layers once per video render instead of repainting them for each frame. */
+export function createCompositionRenderCache(composition: Composition, images: Map<string, LoadedImage>, outputScale = 1): CompositionRenderCache | undefined {
+  const { width, height } = composition.canvas;
+  const pixelWidth = Math.round(width * outputScale);
+  const pixelHeight = Math.round(height * outputScale);
+  // Avoid holding two very large extra canvases for unusually large projects.
+  if (composition.canvas.transparentCorners || pixelWidth * pixelHeight > 8_000_000) return undefined;
+  const makeCanvas = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas rendering is not available in this browser.");
+    ctx.setTransform(outputScale, 0, 0, outputScale, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    return { canvas, ctx };
+  };
+  const background = makeCanvas();
+  drawBackground(background.ctx, composition, images);
+  const screenshot = composition.screenshot;
+  if (!screenshot.assetId || !images.has(screenshot.assetId) || !screenshot.shadowEnabled || screenshot.shadowOpacity <= 0) return { background: background.canvas };
+  const shadow = makeCanvas();
+  drawScreenshotShadow(shadow.ctx, screenshot);
+  return { background: background.canvas, shadow: shadow.canvas };
+}
+
 export function renderComposition(
   canvas: HTMLCanvasElement,
   composition: Composition,
@@ -249,6 +274,7 @@ export function renderComposition(
   outputScale = 1,
   showSelectionOutline = false,
   showResizeHandle = false,
+  cache?: CompositionRenderCache,
 ) {
   const { width, height, radius, transparentCorners } = composition.canvas;
   const outputWidth = Math.round(width * outputScale);
@@ -280,7 +306,8 @@ export function renderComposition(
       ctx.drawImage(source.image, fit.x, fit.y, fit.width, fit.height);
     }
   } else {
-    drawBackground(ctx, composition, images);
+    if (cache) ctx.drawImage(cache.background, 0, 0, width, height);
+    else drawBackground(ctx, composition, images);
     if (selected && showGuides && composition.screenshot.assetId) {
       const screenshot = composition.screenshot;
       const nearCenterX = Math.abs(screenshot.x + screenshot.width / 2 - width / 2) < width * 0.035;
@@ -304,7 +331,12 @@ export function renderComposition(
       }
       ctx.restore();
     }
-    drawScreenshot(ctx, composition.screenshot, composition.screenshot.assetId ? images.get(composition.screenshot.assetId) : undefined, selected, selectionColor, showSelectionOutline, showResizeHandle);
+    const loadedScreenshot = composition.screenshot.assetId ? images.get(composition.screenshot.assetId) : undefined;
+    if (loadedScreenshot && composition.screenshot.assetId) {
+      if (cache?.shadow) ctx.drawImage(cache.shadow, 0, 0, width, height);
+      else drawScreenshotShadow(ctx, composition.screenshot);
+    }
+    drawScreenshot(ctx, composition.screenshot, loadedScreenshot, selected, selectionColor, showSelectionOutline, showResizeHandle);
   }
   ctx.restore();
 

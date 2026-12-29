@@ -1,5 +1,5 @@
 import type { Composition } from "./model";
-import { renderComposition, type LoadedImage } from "./render";
+import { createCompositionRenderCache, renderComposition, type LoadedImage } from "./render";
 import { loadVideo, recorderMimeType } from "./video";
 import { scheduleVideoFrames } from "./video-frames";
 
@@ -10,6 +10,7 @@ export async function exportStyledVideo(options: {
   composition: Composition;
   images: Map<string, LoadedImage>;
   bitsPerSecond: number;
+  frameRate?: 30 | 60;
   startTime?: number;
   endTime?: number;
   signal: AbortSignal;
@@ -21,9 +22,10 @@ export async function exportStyledVideo(options: {
   const canvas = document.createElement("canvas");
   const images = new Map(options.images);
   images.set(options.assetId, { image: source.video, width: source.width, height: source.height });
-  const draw = () => renderComposition(canvas, options.composition, images, false, false, "#ffffff");
+  const cache = createCompositionRenderCache(options.composition, images);
+  const draw = () => renderComposition(canvas, options.composition, images, false, false, "#ffffff", false, "#7047eb", 1, false, false, cache);
   draw();
-  const videoStream = canvas.captureStream(30);
+  const videoStream = canvas.captureStream(options.frameRate ?? 30);
   const audioContext = new AudioContext();
   const destination = audioContext.createMediaStreamDestination();
   const audioSource = audioContext.createMediaElementSource(source.video);
