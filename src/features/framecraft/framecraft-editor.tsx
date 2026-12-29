@@ -67,6 +67,7 @@ import { loadVideo, MAX_VIDEO_BYTES, VIDEO_TYPES, downloadBlob } from "./video";
 import { exportStyledVideo } from "./video-export";
 import { scheduleVideoFrames } from "./video-frames";
 import { cropComposition, HANDOFF_KEY, type RecordingCrop } from "./recording-crop";
+import { isVideoTimeline, keepPlaybackInTimeline, sourceToTimeline, timelineDuration, timelineToSource } from "@/features/shared/video-timeline";
 
 const FRAMECRAFT_UI_PREFERENCES_KEY = "framecraft:ui-preferences:v1";
 
@@ -127,7 +128,7 @@ async function decodeProject(file: File): Promise<{ composition: Composition; as
   const assets: FramecraftAsset[] = [];
   for (const value of raw.assets) {
     if (!isRecord(value)) throw new Error("This project contains an invalid image record.");
-    const { id, name, mimeType, width, height, updatedAt, dataUrl } = value;
+    const { id, name, mimeType, width, height, updatedAt, dataUrl, timeline } = value;
     if (
       typeof id !== "string" || id.length === 0 || id.length > 80 || seenIds.has(id) ||
       typeof name !== "string" || name.length > 255 ||
@@ -145,9 +146,13 @@ async function decodeProject(file: File): Promise<{ composition: Composition; as
     if (blob.type !== mimeType || blob.size > MAX_VIDEO_BYTES) throw new Error("This project contains an unsupported or oversized asset.");
     const loadedVideo = blob.type.startsWith("video/") ? await loadVideo(blob) : null;
     const actualDimensions = loadedVideo ? { width: loadedVideo.width, height: loadedVideo.height } : await readImage(blob);
+    if (timeline !== undefined && (!loadedVideo || !isVideoTimeline(timeline) || (Number.isFinite(loadedVideo.duration) && timeline.some((clip) => clip.end > loadedVideo.duration + 0.1)))) {
+      if (loadedVideo) URL.revokeObjectURL(loadedVideo.url);
+      throw new Error("This project contains an invalid video timeline.");
+    }
     if (loadedVideo) URL.revokeObjectURL(loadedVideo.url);
     if (actualDimensions.width !== width || actualDimensions.height !== height) throw new Error("An image does not match its saved dimensions.");
-    assets.push({ id, blob, name, mimeType: String(mimeType), ...actualDimensions, updatedAt });
+    assets.push({ id, blob, name, mimeType: String(mimeType), ...actualDimensions, updatedAt, ...(isVideoTimeline(timeline) ? { timeline } : {}) });
   }
 
   const referencedIds = [raw.composition.background.assetId, raw.composition.screenshot.assetId].filter((id): id is string => typeof id === "string");
@@ -411,7 +416,7 @@ export function FramecraftEditor() {
           const loaded = await loadVideo(asset.blob);
           if (cancelled) { URL.revokeObjectURL(loaded.url); return [id, null] as const; }
           videoUrls.push(loaded.url);
-          return [id, { image: loaded.video, width: loaded.width, height: loaded.height }] as const;
+          return [id, { image: loaded.video, width: loaded.width, height: loaded.height, timeline: asset.timeline }] as const;
         }
         return [id, await createObjectUrlImage(asset.blob)] as const;
       }));
@@ -447,7 +452,7 @@ export function FramecraftEditor() {
       draw();
       if (source instanceof HTMLVideoElement) {
         let cancelFrames = () => {};
-        const startFrames = () => { cancelFrames(); cancelFrames = scheduleVideoFrames(source, draw); };
+        const startFrames = () => { cancelFrames(); cancelFrames = scheduleVideoFrames(source, () => { const clips = composition.screenshot.assetId ? images.get(composition.screenshot.assetId)?.timeline : undefined; if (!clips || !keepPlaybackInTimeline(source, clips)) draw(); }); };
         source.addEventListener("play", startFrames);
         source.addEventListener("seeked", draw);
         if (!source.paused) startFrames();
@@ -657,6 +662,7 @@ export function FramecraftEditor() {
         width: asset.width,
         height: asset.height,
         updatedAt: asset.updatedAt,
+        timeline: asset.timeline,
         dataUrl: await blobToDataUrl(asset.blob),
       };
     }));
@@ -842,7 +848,7 @@ export function FramecraftEditor() {
     try {
       const asset = await framecraftStorage.getAsset(id).catch(() => undefined) ?? volatileAssetsRef.current.get(id);
       if (!asset) throw new Error("The source video is missing. Add it again.");
-      const blob = await exportStyledVideo({ blob: asset.blob, assetId: id, composition: compositionRef.current, images, bitsPerSecond: videoQuality === "high" ? 8_000_000 : videoQuality === "medium" ? 4_000_000 : 2_000_000, onProgress: (value) => setBusy(`Rendering video: ${Math.round(value * 100)}%`), startTime: trim?.start, endTime: trim?.end, signal: controller.signal });
+      const blob = await exportStyledVideo({ blob: asset.blob, assetId: id, composition: compositionRef.current, images, bitsPerSecond: videoQuality === "high" ? 8_000_000 : videoQuality === "medium" ? 4_000_000 : 2_000_000, onProgress: (value) => setBusy(`Rendering video: ${Math.round(value * 100)}%`), clips: asset.timeline, startTime: trim?.start, endTime: trim?.end, signal: controller.signal });
       downloadBlob(blob, `framecraft-video.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       setExportDialogOpen(false); setNotice("Video downloaded.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The video could not be exported."); }
@@ -1136,7 +1142,13 @@ export function FramecraftEditor() {
   const sourceVideo = typeof HTMLVideoElement !== "undefined" && sourceImage?.image instanceof HTMLVideoElement ? sourceImage.image : null;
   useEffect(() => {
     if (!sourceVideo) return;
-    const update = () => { setVideoPlaying(!sourceVideo.paused && !sourceVideo.ended); setVideoTime(sourceVideo.currentTime); setVideoDuration(Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0); };
+    const update = () => {
+      const clips = sourceImage?.timeline;
+      if (clips && !sourceVideo.paused) keepPlaybackInTimeline(sourceVideo, clips);
+      setVideoPlaying(!sourceVideo.paused && !sourceVideo.ended);
+      setVideoTime(clips ? sourceToTimeline(clips, sourceVideo.currentTime) : sourceVideo.currentTime);
+      setVideoDuration(clips ? timelineDuration(clips) : Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0);
+    };
     sourceVideo.addEventListener("timeupdate", update);
     sourceVideo.addEventListener("durationchange", update);
     sourceVideo.addEventListener("play", update);
@@ -1144,7 +1156,7 @@ export function FramecraftEditor() {
     sourceVideo.addEventListener("ended", update);
     update();
     return () => { sourceVideo.pause(); ["timeupdate", "durationchange", "play", "pause", "ended"].forEach((event) => sourceVideo.removeEventListener(event, update)); };
-  }, [sourceVideo]);
+  }, [sourceVideo, sourceImage]);
   useEffect(() => {
     if (!sourceImage || !composition.screenshot.aspectLocked) return;
     const sourceAspect = sourceImage.width / sourceImage.height;
@@ -1308,7 +1320,7 @@ export function FramecraftEditor() {
       <section ref={workspaceRef} className="relative flex min-h-[280px] flex-1 flex-col bg-workspace sm:min-h-[330px] md:min-w-0" aria-label="Composition workspace">
             <div className="flex h-11 shrink-0 items-center justify-between px-3 sm:px-5">
               <div className="flex items-center gap-1">
-              {sourceVideo && <><Button variant="outline" size="sm" onClick={() => { if (sourceVideo.paused) void sourceVideo.play().catch(() => setError("Could not play this video.")); else sourceVideo.pause(); }}>{videoPlaying ? "Pause" : "Play"}</Button><label className="sr-only" htmlFor="video-seek">Video position</label><input id="video-seek" className="w-20 accent-primary sm:w-32" type="range" min={0} max={videoDuration || 1} step={0.01} value={Math.min(videoTime, videoDuration || 1)} disabled={!videoDuration} onChange={(event) => { seekVideo(sourceVideo, Number(event.target.value)); }} /></>}
+              {sourceVideo && <><Button variant="outline" size="sm" onClick={() => { if (sourceVideo.paused) void sourceVideo.play().catch(() => setError("Could not play this video.")); else sourceVideo.pause(); }}>{videoPlaying ? "Pause" : "Play"}</Button><label className="sr-only" htmlFor="video-seek">Video position</label><input id="video-seek" className="w-20 accent-primary sm:w-32" type="range" min={0} max={videoDuration || 1} step={0.01} value={Math.min(videoTime, videoDuration || 1)} disabled={!videoDuration} onChange={(event) => { seekVideo(sourceVideo, sourceImage?.timeline ? timelineToSource(sourceImage.timeline, Number(event.target.value)) : Number(event.target.value)); }} /></>}
               <Button variant={!preview ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setCompare(false); setPreview(false); }}>Edit</Button>
               <Button variant={compare ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setCompare(true); setPreview(true); }}>Original</Button>
               <Button variant={preview && !compare ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => { setPreview(true); setCompare(false); }}>Finished</Button>

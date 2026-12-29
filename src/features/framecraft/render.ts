@@ -1,6 +1,7 @@
 import type { Composition, ScreenshotSettings } from "./model";
+import type { VideoClip } from "@/features/shared/video-timeline";
 
-export type LoadedImage = { image: CanvasImageSource; width: number; height: number };
+export type LoadedImage = { image: CanvasImageSource; width: number; height: number; timeline?: VideoClip[] };
 
 function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
   const r = Math.min(Math.max(radius, 0), width / 2, height / 2);
