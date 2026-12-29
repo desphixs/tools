@@ -85,21 +85,28 @@ function PlacementCard({ placement, selected, active, onToggle, onOpen, source, 
   </div>;
 }
 
-function VariantPreviewTile({ id, source, logo, composition, onOpen }: {
-  id: PlacementId; source: RenderImage; logo: RenderImage | null; composition: SocialPackComposition; onOpen: () => void;
+function VariantPreviewTile({ id, source, sourceAsset, logo, composition, onOpen, onFocal }: {
+  id: PlacementId; source: RenderImage; sourceAsset: SocialImageAsset; logo: RenderImage | null; composition: SocialPackComposition; onOpen: () => void; onFocal: (axis: "focalX" | "focalY", value: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const placement = PLACEMENT_BY_ID[id];
+  const settings = effectiveSettings(composition, id);
+  const crop = settings.fit === "crop" ? getCropLoss(sourceAsset.width, sourceAsset.height, placement.width, placement.height) : null;
+  const resolution = getResolutionReport(sourceAsset.width, sourceAsset.height, placement.width, placement.height, settings.fit);
+  const textReduced = getOverlayFontScale(settings, composition, placement.width, placement.height, logo) < 0.75;
   useEffect(() => {
     if (!canvasRef.current) return;
     const settings = effectiveSettings(composition, id);
     const renderSettings = composition.outputFormat === "image/jpeg" && settings.background === null ? { ...settings, background: "#ffffff" } : settings;
     renderPreview(canvasRef.current, source, id, renderSettings, composition, logo, 480);
   }, [composition, id, logo, source]);
-  return <button type="button" onClick={onOpen} className="group min-w-0 overflow-hidden rounded-[var(--radius-control)] border border-border bg-card text-left shadow-[var(--shadow-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring hover:border-primary/50">
+  return <div className="group min-w-0 overflow-hidden rounded-[var(--radius-control)] border border-border bg-card shadow-[var(--shadow-control)]">
+    <button type="button" onClick={onOpen} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring hover:border-primary/50">
     <div className="checkerboard flex max-h-72 min-h-36 items-center justify-center p-3"><canvas ref={canvasRef} aria-hidden="true" className="max-h-64 max-w-full rounded shadow-sm" style={{ aspectRatio: `${placement.width}/${placement.height}`, width: "auto", height: "auto" }} /></div>
-    <div className="border-t border-border px-3 py-2"><p className="truncate text-xs font-semibold group-hover:text-primary">{placement.platform} · {placement.name}</p><p className="mt-0.5 text-[10px] text-muted-foreground">{placement.width} × {placement.height} px · {ratioText(placement.width, placement.height)}</p></div>
-  </button>;
+    <div className="border-t border-border px-3 py-2"><p className="truncate text-xs font-semibold group-hover:text-primary">{placement.platform} · {placement.name}</p><p className="mt-0.5 text-[10px] text-muted-foreground">{placement.width} × {placement.height} px · {ratioText(placement.width, placement.height)}</p><p className="mt-1 text-[10px] text-muted-foreground">{resolution.upscales ? `Upscales ${resolution.scale.toFixed(2)}×. ` : ""}{crop && crop.percent > 0 ? `Crops ${crop.percent}% ${crop.direction}. ` : ""}{textReduced ? "Text reduced to fit." : ""}</p></div>
+    </button>
+    {settings.fit === "crop" && <div className="space-y-2 border-t border-border px-3 py-2">{(["focalX", "focalY"] as const).map((axis) => <label key={axis} className="block text-[11px] text-muted-foreground">{axis === "focalX" ? "Horizontal" : "Vertical"} focal point <input aria-label={`${placement.name} ${axis === "focalX" ? "horizontal" : "vertical"} focal point`} type="range" min="0" max="1" step="0.01" value={settings[axis]} onChange={(event) => onFocal(axis, Number(event.target.value))} className={rangeClass} /></label>)}</div>}
+  </div>;
 }
 
 export function SocialAssetExporterEditor() {
@@ -601,7 +608,7 @@ export function SocialAssetExporterEditor() {
 
           {showPackPreview && <section className="mt-3 rounded-[var(--radius-card)] border border-border bg-card p-3 shadow-[var(--shadow-card)]" aria-label="Whole pack preview">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold">Whole pack</h3><p className="text-[11px] text-muted-foreground">Each preview is rendered from the master image.</p></div><span className="text-[11px] text-muted-foreground">{selectedIds.length} outputs</span></div>
-            {sourceImage ? <div className="grid gap-2 lg:grid-cols-2 xl:grid-cols-4">{selectedIds.map((id) => <VariantPreviewTile key={id} id={id} source={sourceImage} logo={logoImage} composition={composition} onOpen={() => { setActivePlacement(id); setShowPackPreview(false); }} />)}</div> : <p className="rounded-lg bg-muted/50 p-4 text-xs text-muted-foreground">Add the master image to preview this pack.</p>}
+            {sourceImage && sourceAsset ? <div className="grid gap-2 lg:grid-cols-2 xl:grid-cols-4">{selectedIds.map((id) => <VariantPreviewTile key={id} id={id} source={sourceImage} sourceAsset={sourceAsset} logo={logoImage} composition={composition} onOpen={() => { setActivePlacement(id); setControlScope("variant"); setShowPackPreview(false); }} onFocal={(axis, value) => { const current = stateRef.current.composition; commit({ ...current, overrides: { ...current.overrides, [id]: { ...current.overrides[id], [axis]: value } } }); }} />)}</div> : <p className="rounded-lg bg-muted/50 p-4 text-xs text-muted-foreground">Add the master image to preview this pack.</p>}
           </section>}
 
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
