@@ -103,6 +103,7 @@ export function CollageEditor() {
   const fileCellImageRef = useRef<HTMLInputElement>(null);
   const imageTargetRef = useRef<{ id: string; assetId: string | null } | null>(null);
   const addingImagesRef = useRef(false);
+  const projectGenerationRef = useRef(0);
   const fileBackgroundRef = useRef<HTMLInputElement>(null);
   const fileProjectRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<Map<string, LoadedImage>>(new Map());
@@ -339,6 +340,7 @@ export function CollageEditor() {
     if (!incoming.length) return;
     if (addingImagesRef.current) { setError("Wait for the current photos to finish loading."); return; }
     addingImagesRef.current = true;
+    const generation = projectGenerationRef.current;
     setError(null);
     setNotice(null);
     setBusy("Adding images?");
@@ -352,6 +354,7 @@ export function CollageEditor() {
         try { added.push(await saveAsset(file)); }
         catch (cause) { failures.push(cause instanceof Error ? cause.message : `${file.name}: could not open image.`); }
       }
+      if (generation !== projectGenerationRef.current) { setError("The project changed while photos were loading. Add them again to the current project."); return; }
       if (!added.length) { setError(failures.join(" ") || "No images could be added."); return; }
 
       let current = compositionRef.current;
@@ -480,6 +483,7 @@ export function CollageEditor() {
         await collageStorage.saveAsset(asset).catch(() => setNotice("Project opened for this session. Browser storage is unavailable, so download a copy before closing."));
       }
       const restored = { ...raw.composition, photoIds: photoIdsFor(raw.composition) };
+      projectGenerationRef.current += 1;
       setComposition(restored);
       compositionRef.current = restored;
       dirtyRef.current = false;
@@ -653,6 +657,7 @@ export function CollageEditor() {
 
   const resetCollage = () => {
     if (!window.confirm("Reset the collage and remove all placed images? You can undo this.")) return;
+    projectGenerationRef.current += 1;
     oneEdit((current) => ({ ...createDefaultComposition(), photoIds: photoIdsFor(current) }));
     setSelectedId(compositionRef.current.cells[0]?.id ?? null);
     setPanel("layout");
@@ -672,6 +677,7 @@ export function CollageEditor() {
 
   const restoreRecovery = () => {
     if (!recovery) return;
+    projectGenerationRef.current += 1;
     setCurrent({ ...recovery, photoIds: photoIdsFor(recovery) });
     setSelectedId(recovery.cells[0]?.id ?? null);
     setRecovery(null);
