@@ -1,0 +1,17 @@
+@media (min-width: 80rem) and (forced-colors: none) {
+  .mockup-sidebar {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
+  }
+
+  @supports not (scrollbar-width: thin) {
+    .mockup-sidebar::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .mockup-sidebar::-webkit-scrollbar-thumb {
+      border-radius: 999px;
+      background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+    }
+  }
+}
