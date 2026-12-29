@@ -31,9 +31,9 @@ export function TabRecorder() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [audio, setAudio] = useState(false);
   const [quality, setQuality] = useState("high");
-  const [frameRate, setFrameRate] = useState<30 | 60>(30);
   const [preset, setPreset] = useState("1440 × 900");
   const [crop, setCrop] = useState<RecordingCrop>({ width: 1440, height: 900, x: 50, y: 50 });
   const validSize = Number.isInteger(crop.width) && Number.isInteger(crop.height) && crop.width >= 200 && crop.height >= 200 && crop.width <= 3840 && crop.height <= 3840 && crop.width * crop.height <= 8294400 && crop.width % 2 === 0 && crop.height % 2 === 0;
@@ -42,14 +42,8 @@ export function TabRecorder() {
     const video = previewRef.current;
     if (!video) return;
     video.srcObject = stream;
-    const updatePreview = () => {
-      if (recording && document.hidden) video.pause();
-      else if (stream) void video.play().catch(() => undefined);
-    };
-    document.addEventListener("visibilitychange", updatePreview);
-    updatePreview();
-    return () => { document.removeEventListener("visibilitychange", updatePreview); video.srcObject = null; };
-  }, [stream, recording]);
+    return () => { video.srcObject = null; };
+  }, [stream]);
   useEffect(() => () => { if (resultUrl) URL.revokeObjectURL(resultUrl); }, [resultUrl]);
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -61,7 +55,7 @@ export function TabRecorder() {
     setError(""); setNotice("");
     if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) { setError("Tab recording is unavailable here. Try Chrome or Edge on a desktop over HTTPS."); return; }
     try {
-      const chosen = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "browser", frameRate }, audio });
+      const chosen = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "browser", frameRate: 30 }, audio });
       if (chosen.getVideoTracks()[0]?.getSettings().displaySurface !== "browser") {
         chosen.getTracks().forEach((track) => track.stop());
         throw new Error("Choose a browser tab in the sharing dialog, then try again.");
@@ -73,11 +67,7 @@ export function TabRecorder() {
         chosen.getTracks().forEach((track) => track.stop());
         if (streamRef.current === chosen) { streamRef.current = null; setStream(null); }
       }, { once: true });
-      const actualRate = chosen.getVideoTracks()[0].getSettings().frameRate;
-      const warnings = [];
-      if (audio && !chosen.getAudioTracks().length) warnings.push("Tab audio was not shared. Select the audio option in the browser dialog if you need it.");
-      if (frameRate === 60 && actualRate && actualRate < 50) warnings.push(`The browser is providing about ${Math.round(actualRate)} fps for this tab.`);
-      if (warnings.length) setNotice(warnings.join(" "));
+      if (audio && !chosen.getAudioTracks().length) setNotice("Tab audio was not shared. Select the audio option in the browser dialog if you need it.");
     } catch (cause) { if (!(cause instanceof DOMException && cause.name === "NotAllowedError")) setError(cause instanceof Error ? cause.message : "Could not share that tab."); }
   };
 
@@ -87,7 +77,7 @@ export function TabRecorder() {
     if (!mimeType) { setError("This browser has no supported video encoder."); return; }
     try {
       chunksRef.current = [];
-      const recorder = new MediaRecorder(streamRef.current, { mimeType, videoBitsPerSecond: bitrates[quality] * frameRate / 30, audioBitsPerSecond: 128000 });
+      const recorder = new MediaRecorder(streamRef.current, { mimeType, videoBitsPerSecond: bitrates[quality], audioBitsPerSecond: 128000 });
       recorderRef.current = recorder;
       recorder.ondataavailable = (event) => { if (event.data.size) chunksRef.current.push(event.data); };
       recorder.onerror = () => setError("Recording failed. Try again with a lower quality.");
@@ -106,13 +96,18 @@ export function TabRecorder() {
 
   const download = async () => {
     if (!result || !validSize) return;
-    setBusy(true); setError(""); const controller = new AbortController(); abortRef.current = controller;
+    setBusy(true); setProgress(0); setError(""); const controller = new AbortController(); abortRef.current = controller;
     try {
       const source = await loadVideo(result);
       URL.revokeObjectURL(source.url);
+      if (source.width === crop.width && source.height === crop.height) {
+        downloadBlob(result, `tab-recording-${crop.width}x${crop.height}.${result.type.includes("mp4") ? "mp4" : "webm"}`);
+        setNotice("Recording downloaded.");
+        return;
+      }
       const id = "recording";
       const composition = cropComposition(id, source.width, source.height, crop, false);
-      const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality] * frameRate / 30, frameRate, signal: controller.signal });
+      const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], signal: controller.signal, onProgress: (value) => setProgress(Math.round(value * 100)) });
       downloadBlob(blob, `tab-recording-${crop.width}x${crop.height}.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       setNotice("Recording downloaded.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the recording."); }
@@ -129,7 +124,7 @@ export function TabRecorder() {
       const source = await loadVideo(result); URL.revokeObjectURL(source.url);
       const id = createAssetId();
       await framecraftStorage.saveAsset({ id, blob: result, name: "Tab recording", mimeType: result.type, width: source.width, height: source.height, updatedAt: Date.now() });
-      sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ id, crop, frameRate }));
+      sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ id, crop }));
       if (draft) await framecraftStorage.clearDraft();
       router.push("/tools/framecraft");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the recording in Framecraft. Download it and try importing it instead."); }
@@ -146,7 +141,7 @@ export function TabRecorder() {
         </div>
         <p className="text-xs text-muted-foreground">Preview shows the selected output crop.</p><div className="flex flex-wrap gap-2">{!stream && !recording && <Button onClick={() => void chooseTab()} disabled={busy}>Choose tab</Button>}{stream && !recording && <Button onClick={start} disabled={!validSize}><Circle /> Start recording</Button>}{recording && <Button onClick={() => recorderRef.current?.stop()}><Square /> Stop recording</Button>}{result && <><Button onClick={() => void download()} disabled={busy || !validSize}>Download recording</Button><Button variant="outline" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Framecraft</Button><Button variant="ghost" onClick={() => downloadBlob(result, `tab-original.${result.type.includes("mp4") ? "mp4" : "webm"}`)} disabled={busy}>Download original tab</Button></>}{busy && <Button variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}</div>
         {recording && <p role="status" className="text-sm text-muted-foreground">Recording. You can stop sharing from your browser. Maximum length: five minutes. Framecraft accepts recordings up to 80 MB.</p>}
-        {busy && <p role="status" className="text-sm text-muted-foreground">Preparing video. Keep this tab visible until it finishes.</p>}
+        {busy && <p role="status" className="text-sm text-muted-foreground">Preparing video: {progress}%.</p>}
       </section>
       <aside className="space-y-5 rounded-[var(--radius-card)] border p-4 sm:p-5"><h2 className="font-semibold">Recording settings</h2>
         <div className="space-y-2"><Label htmlFor="preset">Output size</Label><select id="preset" value={preset} disabled={recording || busy} onChange={(event) => { const value = event.target.value; setPreset(value); if (presets[value]) setCrop((current) => ({ ...current, width: presets[value][0], height: presets[value][1] })); }} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm">{Object.keys(presets).map((value) => <option key={value}>{value}</option>)}<option>Custom</option></select></div>
@@ -154,7 +149,6 @@ export function TabRecorder() {
         {!validSize && <p className="text-xs text-destructive">Use even dimensions from 200 to 3840 pixels, up to 8.3 megapixels.</p>}
         <p className="text-xs leading-5 text-muted-foreground">The selected size and crop are applied after recording; the browser tab itself is not resized.</p>
         <div className="space-y-2"><Label htmlFor="quality">Quality</Label><select id="quality" value={quality} disabled={recording || busy} onChange={(event) => setQuality(event.target.value)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
-        <div className="space-y-2"><Label htmlFor="frame-rate">Frame rate</Label><select id="frame-rate" value={frameRate} disabled={Boolean(stream) || recording || busy} onChange={(event) => setFrameRate(Number(event.target.value) === 60 ? 60 : 30)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value={30}>30 fps</option><option value={60}>60 fps</option></select><p className="text-xs text-muted-foreground">60 fps uses more processing power and storage.</p></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audio} disabled={Boolean(stream) || recording || busy} onChange={(event) => setAudio(event.target.checked)} /> Include tab audio</label>
         <div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Crop position</h3><p className="text-xs text-muted-foreground">Choose which part of the tab to keep when its shape differs from the output.</p><label className="block text-xs">Horizontal<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.x} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, x: Number(event.target.value) })} /></label><label className="block text-xs">Vertical<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.y} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, y: Number(event.target.value) })} /></label></div>
       </aside>

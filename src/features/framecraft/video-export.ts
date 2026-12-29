@@ -1,94 +1,79 @@
+﻿import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, WebMOutputFormat } from "mediabunny";
 import type { Composition } from "./model";
-import { createCompositionRenderCache, renderComposition, type LoadedImage } from "./render";
-import { loadVideo, recorderMimeType } from "./video";
-import { scheduleVideoFrames } from "./video-frames";
+import { createCompositionRenderCache, renderComposition, type CompositionRenderCache, type LoadedImage } from "./render";
 
-/** Render in real time so the source audio and rendered frames remain synchronized. */
+/** Process decoded frames with their original timestamps instead of recording playback in real time. */
 export async function exportStyledVideo(options: {
   blob: Blob;
   assetId: string;
   composition: Composition;
   images: Map<string, LoadedImage>;
   bitsPerSecond: number;
-  frameRate?: 30 | 60;
   startTime?: number;
   endTime?: number;
   signal: AbortSignal;
+  onProgress?: (progress: number) => void;
 }): Promise<Blob> {
-  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw new Error("Video export is not supported in this browser. Try Chrome or Edge.");
-  const mimeType = recorderMimeType();
-  if (!mimeType) throw new Error("This browser has no supported video encoder.");
-  const source = await loadVideo(options.blob);
-  const canvas = document.createElement("canvas");
-  const images = new Map(options.images);
-  images.set(options.assetId, { image: source.video, width: source.width, height: source.height });
-  const cache = createCompositionRenderCache(options.composition, images);
-  const draw = () => renderComposition(canvas, options.composition, images, false, false, "#ffffff", false, "#7047eb", 1, false, false, cache);
-  draw();
-  const videoStream = canvas.captureStream(options.frameRate ?? 30);
-  const audioContext = new AudioContext();
-  const destination = audioContext.createMediaStreamDestination();
-  const audioSource = audioContext.createMediaElementSource(source.video);
-  audioSource.connect(destination);
-  const output = new MediaStream([...videoStream.getVideoTracks(), ...destination.stream.getAudioTracks()]);
-  const recorder = new MediaRecorder(output, { mimeType, videoBitsPerSecond: options.bitsPerSecond, audioBitsPerSecond: 128000 });
-  const chunks: Blob[] = [];
-  let cancelFrames = () => {};
-  let failure: Error | null = null;
-  const finished = new Promise<Blob>((resolve, reject) => {
-    recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-    recorder.onerror = () => { failure = new Error("Video encoding failed. Try a smaller canvas or lower quality."); };
-    recorder.onstop = () => failure ? reject(failure) : resolve(new Blob(chunks, { type: recorder.mimeType }));
-  });
-  const stop = (error?: Error) => {
-    if (error) failure = error;
-    if (recorder.state !== "inactive") recorder.stop();
-  };
-  const abort = () => stop(new Error("Video export cancelled."));
-  const hidden = () => { if (document.hidden) stop(new Error("Keep Framecraft visible during video export and try again.")); };
+  if (typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
+    throw new Error("Video export is unavailable in this browser. Try a current version of Chrome or Edge.");
+  }
+  if (options.signal.aborted) throw new Error("Video export cancelled.");
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(options.blob) });
+  const isMp4 = options.blob.type.startsWith("video/mp4");
+  const target = new BufferTarget();
+  const output = new Output({ format: isMp4 ? new Mp4OutputFormat() : new WebMOutputFormat(), target });
+  let conversion: Conversion | undefined;
+  const abort = () => { void conversion?.cancel(); };
   options.signal.addEventListener("abort", abort, { once: true });
-  document.addEventListener("visibilitychange", hidden);
-  source.video.onended = () => stop();
-  source.video.onerror = () => stop(new Error("The video could not be decoded during export."));
   try {
+    const [videoTrack, audioTrack] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
+    if (!videoTrack) throw new Error("The file has no supported video track.");
     if (options.signal.aborted) throw new Error("Video export cancelled.");
-    await audioContext.resume();
-    if (options.startTime && options.startTime > 0) {
-      await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => { cleanup(); reject(new Error("The video could not seek to the trim start.")); }, 10000);
-        const onSeeked = () => { cleanup(); resolve(); };
-        const onAbort = () => { cleanup(); reject(new Error("Video export cancelled.")); };
-        const cleanup = () => { clearTimeout(timer); source.video.removeEventListener("seeked", onSeeked); options.signal.removeEventListener("abort", onAbort); };
-        source.video.addEventListener("seeked", onSeeked, { once: true });
-        options.signal.addEventListener("abort", onAbort, { once: true });
-        source.video.currentTime = options.startTime!;
-        if (options.signal.aborted) onAbort();
-      });
-      draw();
-    }
-    await source.video.play();
+    const outputCanvas = document.createElement("canvas");
+    const frameCanvas = document.createElement("canvas");
+    const frameContext = frameCanvas.getContext("2d");
+    if (!frameContext) throw new Error("Canvas rendering is not available in this browser.");
+    const images = new Map(options.images);
+    let cache: CompositionRenderCache | undefined;
+    let cachedWidth = 0;
+    let cachedHeight = 0;
+    conversion = await Conversion.init({
+      input,
+      output,
+      tracks: "primary",
+      trim: { ...(options.startTime !== undefined ? { start: options.startTime } : {}), ...(options.endTime !== undefined ? { end: options.endTime } : {}) },
+      video: {
+        bitrate: options.bitsPerSecond,
+        processedWidth: options.composition.canvas.width,
+        processedHeight: options.composition.canvas.height,
+        process(sample) {
+          if (options.signal.aborted) throw new Error("Video export cancelled.");
+          if (cachedWidth !== sample.displayWidth || cachedHeight !== sample.displayHeight) {
+            cachedWidth = sample.displayWidth;
+            cachedHeight = sample.displayHeight;
+            frameCanvas.width = cachedWidth;
+            frameCanvas.height = cachedHeight;
+            images.set(options.assetId, { image: frameCanvas, width: cachedWidth, height: cachedHeight });
+            cache = createCompositionRenderCache(options.composition, images);
+          }
+          sample.draw(frameContext, 0, 0, cachedWidth, cachedHeight);
+          renderComposition(outputCanvas, options.composition, images, false, false, "#ffffff", false, "#7047eb", 1, false, false, cache);
+          return outputCanvas;
+        },
+      },
+    });
+    if (!conversion.isValid || !conversion.utilizedTracks.includes(videoTrack)) throw new Error("This browser cannot process this video. Try another MP4 or WebM file.");
+    if (audioTrack && !conversion.utilizedTracks.includes(audioTrack)) throw new Error("This browser cannot preserve the video's audio. Try another browser or video format.");
+    if (options.signal.aborted) { await conversion.cancel(); throw new Error("Video export cancelled."); }
+    conversion.onProgress = options.onProgress;
+    await conversion.execute();
+    if (!target.buffer) throw new Error("The browser could not finish the video.");
+    return new Blob([target.buffer], { type: isMp4 ? "video/mp4" : "video/webm" });
+  } catch (cause) {
     if (options.signal.aborted) throw new Error("Video export cancelled.");
-    if (document.hidden) throw new Error("Keep Framecraft visible during video export and try again.");
-    draw();
-    recorder.start();
-    const tick = () => {
-      if (recorder.state !== "recording") return;
-      try { draw(); if (options.endTime !== undefined && source.video.currentTime >= options.endTime) stop(); }
-      catch { stop(new Error("Video rendering failed. Try a smaller canvas.")); }
-    };
-    cancelFrames = scheduleVideoFrames(source.video, tick);
-    return await finished;
+    throw cause;
   } finally {
-    cancelFrames();
-    if (recorder.state !== "inactive") recorder.stop();
-    source.video.pause();
-    source.video.removeAttribute("src");
-    source.video.load();
-    URL.revokeObjectURL(source.url);
-    output.getTracks().forEach((track) => track.stop());
-    audioSource.disconnect();
-    await audioContext.close();
     options.signal.removeEventListener("abort", abort);
-    document.removeEventListener("visibilitychange", hidden);
+    input.dispose();
   }
 }
