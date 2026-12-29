@@ -1,0 +1,151 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Circle, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ToolBrandMark } from "@/components/tool-brand-mark";
+import { createAssetId, framecraftStorage } from "@/features/framecraft/storage";
+import { downloadBlob, loadVideo, MAX_VIDEO_BYTES, recorderMimeType } from "@/features/framecraft/video";
+import { exportStyledVideo } from "@/features/framecraft/video-export";
+import { cropComposition, HANDOFF_KEY, type RecordingCrop } from "@/features/framecraft/recording-crop";
+
+const presets: Record<string, [number, number]> = { "1440 × 900": [1440, 900], "1920 × 1080": [1920, 1080], "1080 × 1920": [1080, 1920], "1080 × 1080": [1080, 1080] };
+const bitrates: Record<string, number> = { high: 8000000, medium: 4000000, low: 2000000 };
+
+export function TabRecorder() {
+  const router = useRouter();
+  const previewRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [result, setResult] = useState<Blob | null>(null);
+  const [resultUrl, setResultUrl] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [audio, setAudio] = useState(false);
+  const [quality, setQuality] = useState("high");
+  const [preset, setPreset] = useState("1440 × 900");
+  const [crop, setCrop] = useState<RecordingCrop>({ width: 1440, height: 900, x: 50, y: 50 });
+  const validSize = Number.isInteger(crop.width) && Number.isInteger(crop.height) && crop.width >= 200 && crop.height >= 200 && crop.width <= 3840 && crop.height <= 3840 && crop.width * crop.height <= 8294400 && crop.width % 2 === 0 && crop.height % 2 === 0;
+
+  useEffect(() => {
+    const video = previewRef.current;
+    if (!video) return;
+    video.srcObject = stream;
+    return () => { video.srcObject = null; };
+  }, [stream]);
+  useEffect(() => () => { if (resultUrl) URL.revokeObjectURL(resultUrl); }, [resultUrl]);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  const chooseTab = async () => {
+    setError(""); setNotice("");
+    if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) { setError("Tab recording is unavailable here. Try Chrome or Edge on a desktop over HTTPS."); return; }
+    try {
+      const chosen = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "browser", frameRate: 30 }, audio });
+      if (chosen.getVideoTracks()[0]?.getSettings().displaySurface !== "browser") {
+        chosen.getTracks().forEach((track) => track.stop());
+        throw new Error("Choose a browser tab in the sharing dialog, then try again.");
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = chosen; setStream(chosen); setResult(null); setResultUrl("");
+      chosen.getVideoTracks()[0].addEventListener("ended", () => {
+        if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+        chosen.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === chosen) { streamRef.current = null; setStream(null); }
+      }, { once: true });
+      if (audio && !chosen.getAudioTracks().length) setNotice("Tab audio was not shared. Select the audio option in the browser dialog if you need it.");
+    } catch (cause) { if (!(cause instanceof DOMException && cause.name === "NotAllowedError")) setError(cause instanceof Error ? cause.message : "Could not share that tab."); }
+  };
+
+  const start = () => {
+    if (!streamRef.current || !validSize) return;
+    const mimeType = recorderMimeType();
+    if (!mimeType) { setError("This browser has no supported video encoder."); return; }
+    try {
+      chunksRef.current = [];
+      const recorder = new MediaRecorder(streamRef.current, { mimeType, videoBitsPerSecond: bitrates[quality], audioBitsPerSecond: 128000 });
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => { if (event.data.size) chunksRef.current.push(event.data); };
+      recorder.onerror = () => setError("Recording failed. Try again with a lower quality.");
+      recorder.onstop = () => {
+        if (timerRef.current !== null) clearTimeout(timerRef.current);
+        const type = recorder.mimeType.startsWith("video/mp4") ? "video/mp4" : "video/webm";
+        const blob = new Blob(chunksRef.current, { type });
+        if (blob.size) { setResult(blob); setResultUrl(URL.createObjectURL(blob)); } else setError("No video was recorded. Try again.");
+        streamRef.current?.getTracks().forEach((track) => track.stop());
+        streamRef.current = null; recorderRef.current = null; setStream(null); setRecording(false);
+      };
+      recorder.start(); setRecording(true); setError("");
+      timerRef.current = window.setTimeout(() => { if (recorder.state === "recording") { setNotice("Recording stopped at the five-minute limit."); recorder.stop(); } }, 5 * 60 * 1000);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start recording."); }
+  };
+
+  const download = async () => {
+    if (!result || !validSize) return;
+    setBusy(true); setError(""); const controller = new AbortController(); abortRef.current = controller;
+    try {
+      const source = await loadVideo(result);
+      URL.revokeObjectURL(source.url);
+      const id = "recording";
+      const composition = cropComposition(id, source.width, source.height, crop, false);
+      const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], signal: controller.signal });
+      downloadBlob(blob, `tab-recording-${crop.width}x${crop.height}.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+      setNotice("Recording downloaded.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the recording."); }
+    finally { abortRef.current = null; setBusy(false); }
+  };
+
+  const openInFramecraft = async () => {
+    if (!result || !validSize) return;
+    if (result.size > MAX_VIDEO_BYTES) { setError("This recording is larger than 80 MB. Download it or record a shorter clip before styling."); return; }
+    setBusy(true); setError("");
+    try {
+      const draft = await framecraftStorage.getDraft();
+      if (draft && !window.confirm("Opening this recording will replace your Framecraft recovery draft. Continue?")) return;
+      const source = await loadVideo(result); URL.revokeObjectURL(source.url);
+      const id = createAssetId();
+      await framecraftStorage.saveAsset({ id, blob: result, name: "Tab recording", mimeType: result.type, width: source.width, height: source.height, updatedAt: Date.now() });
+      sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ id, crop }));
+      if (draft) await framecraftStorage.clearDraft();
+      router.push("/tools/framecraft");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the recording in Framecraft. Download it and try importing it instead."); }
+    finally { setBusy(false); }
+  };
+
+  return <div className="min-h-screen bg-background text-foreground">
+    <header className="flex h-14 items-center gap-3 border-b px-4 sm:px-6"><Link href="/" aria-label="Back to tools"><ArrowLeft className="size-4" /></Link><ToolBrandMark /><h1 className="text-sm font-semibold">Tab Recorder</h1></header>
+    <main className="mx-auto grid max-w-6xl gap-6 p-4 sm:p-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <section className="space-y-4"><div><h2 className="text-xl font-semibold">Record a browser tab</h2><p className="mt-1 text-sm text-muted-foreground">Choose a tab, record it, then download or style your video.</p></div>
+        {(error || notice) && <p role={error ? "alert" : "status"} className="rounded-[var(--radius-control)] border p-3 text-sm">{error || notice}</p>}
+        <div className="flex min-h-72 items-center justify-center overflow-hidden rounded-[var(--radius-card)] border bg-muted p-4">
+          {stream || resultUrl ? <div className="relative w-full max-w-3xl overflow-hidden bg-black" style={{ aspectRatio: validSize ? `${crop.width} / ${crop.height}` : "16 / 9", maxWidth: validSize ? `min(100%, ${560 * crop.width / crop.height}px)` : "100%" }}>{stream ? <video ref={previewRef} autoPlay muted playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} /> : <video src={resultUrl} controls playsInline className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${crop.x}% ${crop.y}%` }} />}</div> : <p className="text-sm text-muted-foreground">Your tab preview will appear here.</p>}
+        </div>
+        <p className="text-xs text-muted-foreground">Preview shows the selected output crop.</p><div className="flex flex-wrap gap-2">{!stream && !recording && <Button onClick={() => void chooseTab()} disabled={busy}>Choose tab</Button>}{stream && !recording && <Button onClick={start} disabled={!validSize}><Circle /> Start recording</Button>}{recording && <Button onClick={() => recorderRef.current?.stop()}><Square /> Stop recording</Button>}{result && <><Button onClick={() => void download()} disabled={busy || !validSize}>Download recording</Button><Button variant="outline" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Framecraft</Button><Button variant="ghost" onClick={() => downloadBlob(result, `tab-original.${result.type.includes("mp4") ? "mp4" : "webm"}`)} disabled={busy}>Download original tab</Button></>}{busy && <Button variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}</div>
+        {recording && <p role="status" className="text-sm text-muted-foreground">Recording. You can stop sharing from your browser. Maximum length: five minutes. Framecraft accepts recordings up to 80 MB.</p>}
+        {busy && <p role="status" className="text-sm text-muted-foreground">Preparing video. Keep this tab visible until it finishes.</p>}
+      </section>
+      <aside className="space-y-5 rounded-[var(--radius-card)] border p-4 sm:p-5"><h2 className="font-semibold">Recording settings</h2>
+        <div className="space-y-2"><Label htmlFor="preset">Output size</Label><select id="preset" value={preset} disabled={recording || busy} onChange={(event) => { const value = event.target.value; setPreset(value); if (presets[value]) setCrop((current) => ({ ...current, width: presets[value][0], height: presets[value][1] })); }} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm">{Object.keys(presets).map((value) => <option key={value}>{value}</option>)}<option>Custom</option></select></div>
+        <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label htmlFor="width">Width (px)</Label><Input id="width" type="number" min={200} max={3840} step={2} value={crop.width} disabled={recording || busy} onChange={(event) => { setPreset("Custom"); setCrop({ ...crop, width: Number(event.target.value) }); }} /></div><div className="space-y-2"><Label htmlFor="height">Height (px)</Label><Input id="height" type="number" min={200} max={3840} step={2} value={crop.height} disabled={recording || busy} onChange={(event) => { setPreset("Custom"); setCrop({ ...crop, height: Number(event.target.value) }); }} /></div></div>
+        {!validSize && <p className="text-xs text-destructive">Use even dimensions from 200 to 3840 pixels, up to 8.3 megapixels.</p>}
+        <p className="text-xs leading-5 text-muted-foreground">The selected size and crop are applied after recording; the browser tab itself is not resized.</p>
+        <div className="space-y-2"><Label htmlFor="quality">Quality</Label><select id="quality" value={quality} disabled={recording || busy} onChange={(event) => setQuality(event.target.value)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audio} disabled={Boolean(stream) || recording || busy} onChange={(event) => setAudio(event.target.checked)} /> Include tab audio</label>
+        <div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Crop position</h3><p className="text-xs text-muted-foreground">Choose which part of the tab to keep when its shape differs from the output.</p><label className="block text-xs">Horizontal<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.x} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, x: Number(event.target.value) })} /></label><label className="block text-xs">Vertical<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.y} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, y: Number(event.target.value) })} /></label></div>
+      </aside>
+    </main>
+  </div>;
+}

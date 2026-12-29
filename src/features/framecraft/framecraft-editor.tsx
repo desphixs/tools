@@ -1311,7 +1311,7 @@ export function FramecraftEditor() {
                 <button type="button" onClick={() => { setWorkspaceZoom(100); setWorkspacePan({ x: 0, y: 0 }); }} className="min-w-9 rounded px-1 py-1 tabular-nums hover:bg-muted" aria-label="Fit canvas to workspace">{Math.round(workspaceZoom)}%</button>
                 <Button size="icon-xs" variant="ghost" className="max-[360px]:hidden" aria-label="Zoom in" disabled={workspaceZoom >= 350} onClick={() => setWorkspaceZoom((zoom) => Math.min(350, zoom + 10))}><ZoomIn /></Button>
                 <span className="ml-1 hidden sm:inline">{composition.canvas.width} × {composition.canvas.height}</span>
-                <span className="hidden lg:inline">PNG · JPEG</span>
+                <span className="hidden lg:inline">{sourceVideo ? "Video" : "PNG / JPEG"}</span>
               </div>
             </div>
             <div

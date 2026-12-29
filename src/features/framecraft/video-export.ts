@@ -1,4 +1,4 @@
-﻿import type { Composition } from "./model";
+import type { Composition } from "./model";
 import { renderComposition, type LoadedImage } from "./render";
 import { loadVideo, recorderMimeType } from "./video";
 
@@ -48,7 +48,7 @@ export async function exportStyledVideo(options: {
   try {
     if (options.signal.aborted) throw new Error("Video export cancelled.");
     await audioContext.resume();
-    recorder.start(1000);
+    recorder.start();
     await source.video.play();
     const tick = () => {
       if (recorder.state !== "recording") return;
