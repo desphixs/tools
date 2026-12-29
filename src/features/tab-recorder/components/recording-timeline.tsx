@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { HelpCircle, Magnet, Pause, Play, Redo2, Scissors, Trash2, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { positionedClips, splitTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
 
 function clock(time: number) {
@@ -279,22 +281,24 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
   };
   const step = duration / (zoom >= 4 ? 20 : zoom >= 2 ? 10 : 5);
 
-  return <section className="space-y-4 rounded-[var(--radius-card)] border bg-card p-4 sm:p-5" aria-label="Recording timeline">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="font-semibold">Edit recording</h2><p className="mt-1 text-xs text-muted-foreground">Split, trim, and arrange your clips.</p></div>
-      <Button variant="ghost" size="sm" onClick={() => setHelp(!help)} aria-expanded={help}><HelpCircle /> Keyboard shortcuts</Button>
-    </div>
-    {help && <div className="grid gap-2 rounded-[var(--radius-control)] border bg-muted/50 p-3 text-xs sm:grid-cols-2" role="region" aria-label="Keyboard shortcuts">
-      <p><kbd>Space</kbd> Play / pause</p><p><kbd>V</kbd> Select · <kbd>C</kbd> Razor</p><p><kbd>S</kbd> Split at playhead</p><p><kbd>Delete</kbd> Remove selected clip</p><p><kbd>←</kbd> / <kbd>→</kbd> Move playhead</p><p><kbd>Ctrl/⌘ Z</kbd> Undo · <kbd>Ctrl/⌘ Shift Z</kbd> Redo</p>
-    </div>}
-    <div className="flex flex-wrap items-center gap-2">
+  return <section className="min-w-0 border-t bg-card" aria-label="Recording timeline">
+    <div className="flex h-11 items-center justify-between gap-2 px-3 sm:px-5">
+      <div className="flex items-center gap-2">
       <Button size="sm" variant="outline" onClick={togglePlay} disabled={disabled}>{playing ? <Pause /> : <Play />}{playing ? "Pause" : "Play"}</Button>
       <span className="min-w-28 text-xs tabular-nums text-muted-foreground">{clock(position)} / {clock(duration)}</span>
       <Button size="icon-sm" variant="ghost" aria-label={muted ? "Unmute preview" : "Mute preview"} onClick={() => { const next = !muted; setMuted(next); if (videoRef.current) videoRef.current.muted = next; }}>{muted ? <VolumeX /> : <Volume2 />}</Button>
+      </div>
+      <Popover open={help} onOpenChange={setHelp}>
+        <PopoverTrigger className={buttonVariants({ variant: "ghost", size: "sm" })}><HelpCircle /> <span className="hidden sm:inline">Keyboard shortcuts</span><span className="sr-only sm:hidden">Keyboard shortcuts</span></PopoverTrigger>
+        <PopoverContent side="top" align="end" className="space-y-3 text-xs">
+          <h3 className="text-sm font-semibold">Keyboard shortcuts</h3>
+          <div className="grid gap-2"><p><kbd>Space</kbd> Play / pause</p><p><kbd>V</kbd> Select · <kbd>C</kbd> Razor</p><p><kbd>S</kbd> Split at playhead</p><p><kbd>Delete</kbd> Remove selected clip</p><p><kbd>←</kbd> / <kbd>→</kbd> Move playhead</p><p><kbd>Ctrl/⌘ Z</kbd> Undo · <kbd>Ctrl/⌘ Shift Z</kbd> Redo</p></div>
+        </PopoverContent>
+      </Popover>
     </div>
-    <div className="overflow-hidden rounded-[var(--radius-control)] border">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 p-2">
-        <div className="flex flex-wrap items-center gap-1">
+    <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-2 overflow-x-auto border-y bg-muted/20 px-3 py-1 sm:px-5">
+        <div className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant={!razor ? "secondary" : "ghost"} aria-pressed={!razor} onClick={() => setRazor(false)}>Select</Button>
           <Button size="sm" variant={razor ? "secondary" : "ghost"} aria-pressed={razor} onClick={() => setRazor(true)}><Scissors /> Razor</Button>
           <Button size="sm" variant="ghost" disabled={disabled} onClick={() => split(position)}>Split</Button>
@@ -306,9 +310,9 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
           <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={() => trimToPlayhead("start")}>Trim start</Button>
           <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={() => trimToPlayhead("end")}>Trim end</Button>
         </div>
-        <div className="flex items-center gap-1"><Button size="icon-sm" variant="ghost" aria-label="Zoom out timeline" onClick={() => setZoom(Math.max(1, zoom / 2))}><ZoomOut /></Button><span className="w-8 text-center text-xs tabular-nums">{zoom}×</span><Button size="icon-sm" variant="ghost" aria-label="Zoom in timeline" onClick={() => setZoom(Math.min(8, zoom * 2))}><ZoomIn /></Button><Button size="sm" variant="ghost" onClick={() => setZoom(1)}>Fit</Button></div>
+        <div className="ml-auto flex shrink-0 items-center gap-1"><Button size="icon-sm" variant="ghost" aria-label="Zoom out timeline" onClick={() => setZoom(Math.max(1, zoom / 2))}><ZoomOut /></Button><span className="w-8 text-center text-xs tabular-nums">{zoom}×</span><Button size="icon-sm" variant="ghost" aria-label="Zoom in timeline" onClick={() => setZoom(Math.min(8, zoom * 2))}><ZoomIn /></Button><Button size="sm" variant="ghost" onClick={() => setZoom(1)}>Fit</Button></div>
       </div>
-      <div className="overflow-x-auto p-3">
+      <div className="overflow-x-auto px-3 pb-2 sm:px-5">
         <div ref={laneRef} className="relative min-w-[520px] select-none" style={{ width: `${zoom * 100}%` }}>
           <div className="relative h-8 touch-none border-b" onPointerDown={beginScrub} onPointerMove={moveScrub} onPointerUp={() => { scrub.current = false; }} onPointerCancel={() => { scrub.current = false; }} aria-label="Drag to move the playhead">
             {Array.from({ length: zoom >= 4 ? 21 : zoom >= 2 ? 11 : 6 }, (_, i) => <span key={i} className="absolute top-1 text-[10px] tabular-nums text-muted-foreground" style={{ left: `${i * (zoom >= 4 ? 5 : zoom >= 2 ? 10 : 20)}%`, transform: i ? "translateX(-50%)" : undefined }}>{clock(i * step)}</span>)}
@@ -340,6 +344,6 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       </div>
     </div>
     <label className="sr-only" htmlFor="recording-playhead">Playhead position</label><input id="recording-playhead" type="range" min={0} max={duration || 1} step={0.01} value={Math.min(position, duration)} onChange={(event) => seek(Number(event.target.value), true)} className="sr-only" />
-    <p className="min-h-4 text-xs text-muted-foreground" role="status">{message || "Drag clip edges to trim. Delete leaves a gap; drag clips together to close it."}</p>
+    {message && <p className="px-3 pb-1 text-xs text-muted-foreground sm:px-5" role="status">{message}</p>}
   </section>;
 }
