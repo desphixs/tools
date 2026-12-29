@@ -7,8 +7,9 @@ import Link from "next/link";
 import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { GalleryCanvas } from "./components/gallery-canvas";
 import { LayoutPicker } from "./components/layout-picker";
+import { ScreenStrip } from "./components/screen-strip";
 import {
-  ArrowLeft, ArrowRight, ChevronDown, Download, Eye, FileImage, FolderOpen,
+  ArrowLeft, ArrowRight, ChevronDown, Download, Eye, FolderOpen,
   ImagePlus, LoaderCircle, Redo2, RotateCcw, Trash2, Undo2, Upload, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
@@ -34,6 +35,10 @@ const fieldClass = "block space-y-1.5 text-sm";
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return <label className={fieldClass}><span className="flex items-center justify-between gap-2"><span className="text-xs font-medium">{label}</span>{hint && <span className="text-xs text-muted-foreground">{hint}</span>}</span>{children}</label>;
+}
+
+function SaveStatus({ label, warning }: { label: string; warning: boolean }) {
+  return <span role="status" className={`inline-flex max-w-full items-center gap-2 rounded-full border px-2.5 py-1 text-xs ${warning ? "border-warning/30 bg-warning/10 text-warning-foreground" : "border-border bg-muted/40 text-muted-foreground"}`}><span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${warning ? "bg-warning" : "bg-primary"}`} /><span>{label}</span></span>;
 }
 
 function TransformInput({ label, value, min, max, step, onCommit }: { label: string; value: number; min: number; max: number; step: number; onCommit: (value: number) => void }) {
@@ -515,7 +520,7 @@ export function AppStoreScreenshotsEditor() {
       const content = JSON.stringify(file);
       const blob = new Blob([content], { type: "application/json" });
       if (blob.size > MAX_PROJECT_FILE_BYTES) throw new Error("This project file exceeds the 120 MB limit. Remove screens or use smaller source images.");
-      downloadBlob(blob, `${safeBase(current.name)}.appshots`); setNotice(`Project saved · ${formatFileSize(blob.size)}.`);
+      downloadBlob(blob, `${safeBase(current.name)}.appshots`); setNotice(`Project backup downloaded · ${formatFileSize(blob.size)}.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not package this project."); }
     finally { setBusy(""); }
   };
@@ -627,6 +632,8 @@ export function AppStoreScreenshotsEditor() {
   const currentCrop = selected ? inspectCrop(selected, output.width, output.height) : false;
   const lowResolution = selected ? inspectResolution(selected, output.width, output.height) : false;
   const isDirtySet = project.screens.length > 0;
+  const saveStatus = sampleMode ? "Sample · not saved" : recoveryPending ? "Recovery paused" : !ready ? "Restoring project…" : saved === "saving" ? "Saving locally…" : saved === "saved" ? "Saved locally" : "Session only · save a backup";
+  const saveWarning = recoveryPending || (ready && !sampleMode && saved === "session");
   const selectSpec = (specId: string) => {
     const spec = getScreenshotSpec(specId);
     if (spec) commit((current) => ({ ...current, specId: spec.id, family: spec.family }));
@@ -680,15 +687,15 @@ export function AppStoreScreenshotsEditor() {
               <Field label="Project name"><Input aria-label="Project name" maxLength={80} value={project.name} onChange={(event) => commit((current) => ({ ...current, name: event.target.value || "Untitled set" }))} /></Field>
               <Field label="Platform"><select className={selectClass} value={project.family} onChange={(event) => selectSpec(event.target.value === "ipad" ? "ipad-13-2064" : "iphone-63-1179")}><option value="iphone">Apple App Store · iPhone</option><option value="ipad">Apple App Store · iPad</option></select></Field>
               <Field label="Display size"><select className={selectClass} value={project.specId} onChange={(event) => selectSpec(event.target.value)}>{getSpecOptions(project.family).map((spec) => <option key={spec.id} value={spec.id}>{spec.display} · {spec.width} × {spec.height}{getRequirementForSpec(spec.id)?.status === "upcoming" ? " · upcoming requirement" : getRequirementForSpec(spec.id) ? " · required set option" : " · alternate"}</option>)}</select></Field>
-              <Field label="Orientation"><div className="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-border bg-muted/40 p-1">{(["portrait", "landscape"] as const).map((orientation) => <button key={orientation} type="button" aria-pressed={project.orientation === orientation} onClick={() => commit((current) => ({ ...current, orientation }))} className={`h-9 rounded-[var(--radius-control)] px-3 text-sm capitalize focus-visible:outline-2 focus-visible:outline-ring ${project.orientation === orientation ? "bg-background text-foreground shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>{orientation}</button>)}</div></Field>
+              <fieldset className="min-w-0 space-y-1.5"><legend className="mb-1.5 text-xs font-medium">Orientation</legend><div className="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-border bg-muted/40 p-1">{(["portrait", "landscape"] as const).map((orientation) => <button key={orientation} type="button" aria-pressed={project.orientation === orientation} onClick={() => commit((current) => ({ ...current, orientation }))} className={`h-9 rounded-[var(--radius-control)] px-3 text-sm capitalize focus-visible:outline-2 focus-visible:outline-ring ${project.orientation === orientation ? "bg-background text-foreground shadow-[var(--shadow-control)]" : "text-muted-foreground hover:text-foreground"}`}>{orientation}</button>)}</div></fieldset>
               <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2 xl:col-span-4">{activeRequirement ? activeRequirement.note : "Alternate supported size. App Store Connect may scale down a higher required resolution when app UI is consistent."}</p>
             </CardContent>
           </Card>
         </details>
 
-        {recoveryPending && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[var(--radius-control)] border border-amber-500/30 bg-amber-500/10 p-4 text-sm" role="alert"><p className="flex-1 min-w-[200px]">{notice}</p><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()}>Open backup</Button><Button size="sm" onClick={() => { setRecoveryPending(false); setNotice("Continuing with the recovered screens. Add any missing images again."); }}>Continue with recovered screens</Button></div>}
+        {recoveryPending && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 text-warning-foreground p-4 text-sm" role="alert"><p className="flex-1 min-w-[200px]">{notice}</p><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()}>Open backup</Button><Button size="sm" onClick={() => { setRecoveryPending(false); setNotice("Continuing with the recovered screens. Add any missing images again."); }}>Continue with recovered screens</Button></div>}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:hidden">
-          <span className="text-xs text-muted-foreground" aria-live="polite">{sampleMode ? "Sample · not saved" : !ready ? "Restoring local project…" : recoveryPending ? "Recovery paused" : saved === "saving" ? "Saving…" : saved === "saved" ? "Saved locally" : "Session only"}</span>
+          <SaveStatus label={saveStatus} warning={saveWarning} />
           <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open backup</Button><Button variant="outline" size="sm" onClick={() => void exportProject()} disabled={!isDirtySet || !!busy}><Download data-icon="inline-start" /> Save backup</Button></div>
         </div>
 
@@ -696,7 +703,7 @@ export function AppStoreScreenshotsEditor() {
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1">{project.screens.length} / {MAX_SCREEN_COUNT} screens</span>
             <span>{output.width} × {output.height} px</span><span aria-hidden="true">·</span>
-            <span aria-live="polite">{sampleMode ? "Sample · not saved" : recoveryPending ? "Recovery paused" : ready ? saved === "saving" ? "Saving locally…" : saved === "saved" ? "Saved locally" : "Session only" : "Loading local project…"}</span>
+            <SaveStatus label={saveStatus} warning={saveWarning} />
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => projectInputRef.current?.click()} disabled={!ready || !!busy || sampleMode}><FolderOpen data-icon="inline-start" /> Open backup</Button>
@@ -730,40 +737,7 @@ export function AppStoreScreenshotsEditor() {
                   {selectedElement && <button type="button" onClick={showInspector} className="rounded text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:hidden">Edit {selectedElementName.toLowerCase()}</button>}
                 </div>}
               </CardContent>
-              <div className="border-t border-border">
-              <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
-                <div><CardTitle className="text-sm">Screens</CardTitle><CardDescription className="mt-1">Select or reorder your gallery.</CardDescription></div>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={project.screens.length >= MAX_SCREEN_COUNT || !!busy}><ImagePlus data-icon="inline-start" /> Add screens</Button>
-                </div>
-              </CardHeader>
-              <CardContent className="px-4 pb-4">
-                {project.screens.length ? <div className="flex gap-2 overflow-x-auto pb-2" role="list" aria-label="Screenshot gallery order">
-                  {project.screens.map((screen, index) => {
-                    const asset = assets[screen.assetId];
-                    return <div key={screen.id} data-screen-id={screen.id} role="listitem" draggable onDragStart={(event) => screenDragStart(event, screen.id)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => screenDrop(event, screen.id)} className={`group relative w-[88px] shrink-0 rounded-[var(--radius-control)] border p-1.5 transition-colors sm:w-[112px] ${selectedId === screen.id ? "border-primary ring-2 ring-primary/25" : "border-border bg-muted/20"}`}>
-                      <button type="button" onClick={() => selectScreen(screen.id)} onKeyDown={(event) => {
-                        if (event.altKey && event.key === "ArrowUp") { event.preventDefault(); moveScreen(screen.id, index - 1); }
-                        if (event.altKey && event.key === "ArrowDown") { event.preventDefault(); moveScreen(screen.id, index + 1); }
-                      }} aria-label={`Select screen ${index + 1}, ${screen.name}`} aria-pressed={selectedId === screen.id} className="block w-full rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                        <div className="flex h-24 items-center justify-center overflow-hidden rounded bg-muted/50 sm:h-32">{asset ? <img src={asset.url} alt="" className="max-h-full max-w-full object-contain" /> : <FileImage className="size-5 text-muted-foreground" />}</div>
-                        <span className="mt-1 block truncate text-left text-[11px] font-medium">{String(index + 1).padStart(2, "0")} · {screen.name}</span>
-                      </button>
-                      <div className="mt-1 flex justify-between gap-1">
-                        <Button size="icon-sm" variant="ghost" className="min-h-10 min-w-10" aria-label={`Move screen ${index + 1} earlier`} disabled={index === 0 || !!busy} onClick={() => moveScreen(screen.id, index - 1)}><ArrowLeft /></Button>
-                        <Button size="icon-sm" variant="ghost" className="min-h-10 min-w-10" aria-label={`Move screen ${index + 1} later`} disabled={index === project.screens.length - 1 || !!busy} onClick={() => moveScreen(screen.id, index + 1)}><ArrowRight /></Button>
-                      </div>
-                      <label className="sr-only">Move {screen.name} to position</label>
-                      <select aria-label={`Move screen ${index + 1} to position`} value={index} onChange={(event) => moveScreen(screen.id, Number(event.target.value))} className="sr-only">
-                        {project.screens.map((_, position) => <option key={position} value={position}>{position + 1}</option>)}
-                      </select>
-                    </div>;
-                  })}
-                </div> : <button type="button" onClick={() => fileInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} className="flex min-h-24 w-full flex-col items-center justify-center gap-2 rounded-[var(--radius-control)] border border-dashed border-border text-sm text-muted-foreground hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><Upload className="size-5" />Choose, paste, or drop screenshots</button>}
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>Use the arrows or Alt + ↑ / ↓ to reorder.</span><span>{formatFileSize(totalBytes)} of 80 MB</span></div>
-                <p aria-live="polite" className="sr-only">{notice ?? ""}</p>
-              </CardContent>
-              </div>
+              <ScreenStrip screens={project.screens} selectedId={selectedId} imageUrls={Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, asset.url]))} totalBytes={totalBytes} busy={!!busy} onAdd={() => fileInputRef.current?.click()} onSelect={selectScreen} onMove={moveScreen} onDragStart={screenDragStart} onDragEnd={() => { draggedId.current = null; }} onDrop={screenDrop} />
             </Card>
           </div>
 
@@ -871,10 +845,10 @@ export function AppStoreScreenshotsEditor() {
               <CardContent className="space-y-2 text-xs">
                 {!project.screens.length ? <p className="text-muted-foreground">Add at least one screen to export.</p> : <>
                   <p className="flex items-center justify-between gap-2"><span>{project.screens.length} screen{project.screens.length === 1 ? "" : "s"} ready</span><span className="text-muted-foreground">{formatFileSize(totalBytes)} source</span></p>
-                  {selected && lowResolution && <p className="rounded-[var(--radius-control)] border border-amber-500/25 bg-amber-500/10 px-3 py-2 leading-relaxed text-amber-900 dark:text-amber-200">Source is smaller than the {output.width} × {output.height} export and may look soft.</p>}
-                  {selected && currentCrop && <p className="rounded-[var(--radius-control)] border border-amber-500/25 bg-amber-500/10 px-3 py-2 leading-relaxed text-amber-900 dark:text-amber-200">This screen is cropped to fill its frame. Adjust fit, zoom, or position to change the visible area.</p>}
-                  {selected && overflow && <p className="rounded-[var(--radius-control)] border border-amber-500/25 bg-amber-500/10 px-3 py-2 leading-relaxed text-amber-900 dark:text-amber-200">Copy is too long for its reserved text area and may be truncated. Shorten the headline or subtitle.</p>}
-                  {selected && unsafeElements.length > 0 && <p className="rounded-[var(--radius-control)] border border-amber-500/25 bg-amber-500/10 px-3 py-2 leading-relaxed text-amber-900 dark:text-amber-200">{unsafeElements.map((element) => element === "device" ? "Device frame" : element === "screenshot" ? "Screenshot image" : element === "headline" ? "Headline" : "Subtitle").join(", ")}{unsafeElements.length === 1 ? " extends" : " extend"} outside the recommended safe area. Move or resize {unsafeElements.length === 1 ? "it" : "them"} before export.</p>}
+                  {selected && lowResolution && <p className="rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 px-3 py-2 leading-relaxed text-warning-foreground">Source is smaller than the {output.width} × {output.height} export and may look soft.</p>}
+                  {selected && currentCrop && <p className="rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 px-3 py-2 leading-relaxed text-warning-foreground">This screen is cropped to fill its frame. Adjust fit, zoom, or position to change the visible area.</p>}
+                  {selected && overflow && <p className="rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 px-3 py-2 leading-relaxed text-warning-foreground">Copy is too long for its reserved text area and may be truncated. Shorten the headline or subtitle.</p>}
+                  {selected && unsafeElements.length > 0 && <p className="rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 px-3 py-2 leading-relaxed text-warning-foreground">{unsafeElements.map((element) => element === "device" ? "Device frame" : element === "screenshot" ? "Screenshot image" : element === "headline" ? "Headline" : "Subtitle").join(", ")}{unsafeElements.length === 1 ? " extends" : " extend"} outside the recommended safe area. Move or resize {unsafeElements.length === 1 ? "it" : "them"} before export.</p>}
                   <p className="flex items-start gap-2 text-muted-foreground"><span className="mt-0.5 size-1.5 shrink-0 rounded-full bg-primary" />Dimensions and crop are checked locally. Review every screen before upload.</p>
                 </>}
               </CardContent>
