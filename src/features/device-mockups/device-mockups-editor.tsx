@@ -42,6 +42,7 @@ import { getMockupTemplate, listMockupTemplates } from "./catalog";
 import { MockupLibrary } from "./mockup-library";
 import { constrainCrop, cropLimits } from "./crop";
 import { CropPreview } from "./crop-preview";
+import { createSampleScreenshot } from "./sample-screenshot";
 import { deviceMockupStorage, blobToDataUrl, createMockupAssetId, dataUrlToBlob } from "./storage";
 import { loadMockupImage, renderMockup, screenBounds, type LoadedMockupImage, type MockupLayers } from "./render";
 
@@ -159,7 +160,7 @@ export function DeviceMockupsEditor() {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("image/png");
-  const [busy, setBusy] = useState<"export" | "project" | null>(null);
+  const [busy, setBusy] = useState<"export" | "project" | "sample" | null>(null);
   const [dirty, setDirty] = useState(false);
   const [historyAvailability, setHistoryAvailability] = useState({ canUndo: false, canRedo: false });
   const [previewMode, setPreviewMode] = useState(false);
@@ -289,13 +290,14 @@ export function DeviceMockupsEditor() {
         if (!active) return;
         setTemplates([...catalog]);
         setCatalogReady(true);
-        if (draft && validateComposition(draft.composition) && (!draft.asset || validateMockupAsset(draft.asset)) &&
-          draft.composition.assetId === (draft.asset?.id ?? null)) {
+        const recoverable = Boolean(draft && validateComposition(draft.composition) && (!draft.asset || validateMockupAsset(draft.asset)) &&
+          draft.composition.assetId === (draft.asset?.id ?? null));
+        if (draft && recoverable) {
           setRecovery(draft);
         } else if (draft) {
           setNotice("A previous draft could not be restored. Open a downloaded project file if you have one.");
         }
-        if (!draft && catalog[0]) {
+        if (!recoverable && catalog[0]) {
           const initial = { ...createDefaultComposition(), templateId: catalog[0].id, templateVersion: catalog[0].version };
           compositionRef.current = initial;
           setComposition(initial);
@@ -479,6 +481,13 @@ export function DeviceMockupsEditor() {
 
   const openFilePicker = () => imageInputRef.current?.click();
 
+  const useSample = async () => {
+    setBusy("sample");
+    try { await addImage(await createSampleScreenshot()); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The sample image could not be created. Choose a screenshot instead."); }
+    finally { setBusy(null); }
+  };
+
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDraggingFile(false);
@@ -618,6 +627,7 @@ export function DeviceMockupsEditor() {
 
   const exportImage = async () => {
     if (!selectedTemplate || !sceneImage || sceneTemplateId !== `${selectedTemplate.id}@${selectedTemplate.version}` || !catalogReady) return;
+    if (!assetRef.current) { setError("Add a screenshot before exporting."); return; }
     if (assetRef.current && (!screenshotImage || screenshotAssetId !== assetRef.current.id)) {
       setError("The screenshot is still loading. Try exporting again in a moment.");
       return;
@@ -707,6 +717,7 @@ export function DeviceMockupsEditor() {
   const sceneFailed = Boolean(selectedTemplate && sceneFailedId === selectedTemplate.id);
   const screenshotFailed = Boolean(asset && screenshotFailedId === asset.id);
   const screenImageReady = !asset || screenshotAssetId === asset.id;
+  const canExport = Boolean(selectedTemplate && sceneImage && sceneTemplateId === `${selectedTemplate.id}@${selectedTemplate.version}` && asset && screenshotImage && screenshotAssetId === asset.id && busy === null);
   const canvasContent = selectedTemplate && sceneImage && sceneTemplateId === `${selectedTemplate.id}@${selectedTemplate.version}` && screenImageReady ? (
     <canvas
       ref={canvasRef}
@@ -745,7 +756,7 @@ export function DeviceMockupsEditor() {
         <ToolBrandMark />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">Device Mockups</h1>
-          <p className="text-xs text-muted-foreground">Place a screenshot inside a laptop or monitor scene.</p>
+          <p className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : "Create a device mockup"}</p>
         </div>
         <div className="flex items-center gap-1">
           <Button variant="ghost" size="icon" aria-label="Undo" title="Undo" disabled={!historyAvailability.canUndo} onClick={undo}><Undo2 /></Button>
@@ -774,13 +785,14 @@ export function DeviceMockupsEditor() {
             </div>
           </PopoverContent>
         </Popover>
-        <Button size="sm" className="gap-1.5" disabled={!selectedTemplate || busy !== null} onClick={() => setExportOpen(true)}>
+        <Button size="sm" className="gap-1.5" aria-label="Export image" disabled={!canExport} onClick={() => setExportOpen(true)}>
           {busy === "export" ? <LoaderCircle className="animate-spin" /> : <ArrowDownToLine />}
-          <span className="hidden sm:inline">Export</span>
+          <span>Export</span>
         </Button>
       </div>
 
-      <main className="grid flex-1 grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)_320px]">
+      <nav aria-label="Editor sections" className="flex gap-2 overflow-x-auto border-b border-border bg-background px-4 py-2 text-xs xl:hidden"><a href="#mockup-library" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Choose mockup</a><a href="#screenshot-panel" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Screenshot &amp; crop</a></nav>
+      <main className="grid flex-1 grid-cols-1 xl:h-[calc(100dvh-4rem)] xl:min-h-0 xl:grid-cols-[260px_minmax(0,1fr)_320px] xl:overflow-hidden">
         <MockupLibrary templates={templates} selected={selectedTemplate} loading={!catalogReady} onSelect={selectTemplate} />
 
         <section className="order-1 flex min-h-[48vh] flex-col bg-workspace xl:order-2 xl:min-h-0" aria-label="Mockup preview">
@@ -798,6 +810,7 @@ export function DeviceMockupsEditor() {
             <div className="flex max-h-full max-w-full items-center justify-center">
               {canvasContent}
             </div>
+            {!asset && selectedTemplate && sceneImage && <div className="absolute bottom-5 left-1/2 flex w-[min(90%,24rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[var(--radius-card)] border border-border bg-background p-3 shadow-[var(--shadow-card)]"><Button size="sm" onClick={openFilePicker} disabled={busy !== null}><ImagePlus /> Choose screenshot</Button><Button variant="outline" size="sm" onClick={() => void useSample()} disabled={busy !== null}>{busy === "sample" ? "Creating sample…" : "Try a sample"}</Button></div>}
             {draggingFile && <div className="pointer-events-none absolute inset-4 flex items-center justify-center rounded-[var(--radius-card)] border-2 border-dashed border-primary bg-background/75 text-sm font-medium">Drop screenshot to add it</div>}
           </div>
           <div className="flex min-h-9 items-center justify-between gap-3 border-t border-border/70 px-4 py-2 text-[11px] text-muted-foreground">
@@ -809,7 +822,7 @@ export function DeviceMockupsEditor() {
           </div>
         </section>
 
-        <aside className="order-2 flex flex-col border-t border-border bg-background xl:order-3 xl:border-t-0 xl:border-l">
+        <aside id="screenshot-panel" className="order-2 flex min-w-0 scroll-mt-4 flex-col border-t border-border bg-background xl:order-3 xl:min-h-0 xl:overflow-y-auto xl:border-l xl:border-t-0">
           <div className="border-b border-border px-4 py-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -835,7 +848,8 @@ export function DeviceMockupsEditor() {
             <Button variant={asset ? "outline" : "default"} className="mt-3 w-full gap-2" onClick={openFilePicker} disabled={busy !== null}>
               {asset ? <Upload /> : <ImagePlus />}{asset ? "Replace screenshot" : "Choose screenshot"}
             </Button>
-            {!asset && <p className="mt-2 text-center text-[11px] text-muted-foreground">You can also paste or drop an image.</p>}
+            {!asset && <Button variant="ghost" className="mt-1 w-full" onClick={() => void useSample()} disabled={busy !== null}>{busy === "sample" ? "Creating sample…" : "Try a sample screenshot"}</Button>}
+            <p className="mt-2 text-center text-xs text-muted-foreground">Paste or drop a PNG, JPEG, or WebP image.</p>
           </div>
 
           <div className="flex-1 space-y-6 px-4 py-4">
@@ -896,24 +910,25 @@ export function DeviceMockupsEditor() {
               </Button></div>
             </>}
 
-            {asset && <section className="space-y-4 border-t border-border pt-5" aria-labelledby="screen-light-title">
-              <div><h3 id="screen-light-title" className="text-xs font-semibold">Screen lighting</h3><p className="mt-1 text-xs text-muted-foreground">Adjust the screen to suit the scene.</p></div>
+            {asset && <details className="border-t border-border pt-5">
+              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Screen lighting</summary>
+              <div className="mt-4 space-y-4"><p className="text-xs text-muted-foreground">Adjust the screen to suit the scene.</p>
               <RangeSetting id="mockup-reflection" label="Reflection" value={composition.reflection ?? 0} min={0} max={1} step={0.01} display={`${Math.round((composition.reflection ?? 0) * 100)}%`} onChange={(value) => updateComposition({ reflection: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
               <RangeSetting id="mockup-brightness" label="Brightness" value={composition.brightness ?? 0} min={-1} max={1} step={0.01} display={`${Math.round((composition.brightness ?? 0) * 100)}%`} onChange={(value) => updateComposition({ brightness: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
               <RangeSetting id="mockup-color-blend" label="Warmth" value={composition.colorBlend ?? 0} min={0} max={1} step={0.01} display={`${Math.round((composition.colorBlend ?? 0) * 100)}%`} onChange={(value) => updateComposition({ colorBlend: value }, true)} onStart={beginScreenRangeEdit} onEnd={endScreenRangeEdit} />
               <Button variant="ghost" size="sm" className="gap-2 px-0 text-muted-foreground" onClick={() => updateComposition({ reflection: 0, brightness: 0, colorBlend: 0 })}><RotateCcw /> Reset lighting</Button>
-            </section>}
-
-            {selectedTemplate && <section className="space-y-3 border-t border-border pt-5" aria-labelledby="output-size-title">
-              <div>
-                <h3 id="output-size-title" className="text-xs font-semibold">Output size</h3>
-                <p className="mt-1 text-xs text-muted-foreground">Use the scene size or export at twice its resolution.</p>
               </div>
+            </details>}
+
+            {selectedTemplate && <details className="border-t border-border pt-5">
+              <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">Output size</summary>
+              <div className="mt-4 space-y-3"><p className="text-xs text-muted-foreground">Choose the scene size or twice its pixel dimensions.</p>
               <div className="grid grid-cols-2 gap-2">
                 <Button variant={composition.outputScale === 1 ? "secondary" : "outline"} size="sm" aria-pressed={composition.outputScale === 1} onClick={() => updateComposition({ outputScale: 1 })}>1×</Button>
                 <Button variant={composition.outputScale === 2 ? "secondary" : "outline"} size="sm" aria-pressed={composition.outputScale === 2} onClick={() => updateComposition({ outputScale: 2 })}>2×</Button>
               </div>
-            </section>}
+              </div>
+            </details>}
           </div>
 
           <p className="border-t border-border px-4 py-3 text-[11px] leading-5 text-muted-foreground">Screenshots and drafts stay in this browser. Download a project file to keep a portable copy.</p>
@@ -959,7 +974,7 @@ export function DeviceMockupsEditor() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setExportOpen(false)}>Cancel</Button>
-            <Button onClick={() => void exportImage()} disabled={!selectedTemplate || !sceneImage || busy !== null}><Download /> Export</Button>
+            <Button onClick={() => void exportImage()} disabled={!canExport}><Download /> Export</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

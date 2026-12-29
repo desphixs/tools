@@ -38,7 +38,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
   };
   const clearFilters = () => { setQuery(""); setCategory("all"); setOrientation("all"); setTag("all"); setFavoritesOnly(false); };
 
-  return <aside className="order-3 min-w-0 border-t border-border bg-background xl:order-1 xl:border-r xl:border-t-0" aria-label="Mockup library">
+  return <aside id="mockup-library" className="order-3 min-w-0 scroll-mt-4 border-t border-border bg-background xl:order-1 xl:flex xl:min-h-0 xl:flex-col xl:border-r xl:border-t-0" aria-label="Mockup library">
     <div className="space-y-3 border-b border-border px-4 py-4">
       <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Mockups</h2><button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)} className={`rounded-[var(--radius-control)] border px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-ring ${favoritesOnly ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground"}`}><Heart aria-hidden="true" className={`mr-1 inline size-3 ${favoritesOnly ? "fill-current" : ""}`} /> Favorites</button></div>
       <label className="relative block"><span className="sr-only">Search mockups</span><Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mockups" className="w-full rounded-[var(--radius-control)] border border-border bg-background py-2 pl-8 pr-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
@@ -49,7 +49,7 @@ export function MockupLibrary({ templates, selected, loading, onSelect }: { temp
       </div>
       {!loading && <p className="text-xs text-muted-foreground" role="status">{results.length} {results.length === 1 ? "mockup" : "mockups"}</p>}
     </div>
-    <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:max-h-[calc(100vh-300px)] xl:grid-cols-1 xl:overflow-y-auto">
+    <div className="grid grid-cols-2 content-start gap-3 p-3 sm:grid-cols-3 xl:min-h-0 xl:flex-1 xl:grid-cols-1 xl:overflow-y-auto">
       {loading && <p className="col-span-full py-6 text-center text-sm text-muted-foreground">Loading mockups…</p>}
       {!loading && results.length === 0 && <div className="col-span-full py-6 text-center text-sm text-muted-foreground"><p>No mockups match these filters.</p><button type="button" onClick={clearFilters} className="mt-2 underline">Clear filters</button></div>}
       {results.map((item) => {
