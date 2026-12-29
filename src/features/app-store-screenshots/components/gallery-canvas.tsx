@@ -47,20 +47,34 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
   const gestureRef = useRef<TransformGesture | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageCacheRef = useRef(new Map<string, Promise<HTMLImageElement>>());
+  const pendingTransform = useRef<{ element: GalleryElement; transform: ElementTransform } | null>(null);
+  const transformFrame = useRef<number | null>(null);
   const [elements, setElements] = useState<RenderedElement[]>([]);
   const [guides, setGuides] = useState({ vertical: false, horizontal: false });
   const spec = getScreenshotSpec(project.specId);
   const dimensions = spec ? getSpecDimensions(spec, project.orientation) : { width: 1179, height: 2556 };
+
+  useEffect(() => () => {
+    if (transformFrame.current !== null) window.cancelAnimationFrame(transformFrame.current);
+    pendingTransform.current = null;
+    imageCacheRef.current.clear();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d", { alpha: false });
     if (!canvas || !ctx) return () => { cancelled = true; };
-    canvas.width = dimensions.width; canvas.height = dimensions.height;
+    const previewScale = Math.min(1, 1400 / Math.max(dimensions.width, dimensions.height));
+    const previewWidth = Math.max(1, Math.round(dimensions.width * previewScale));
+    const previewHeight = Math.max(1, Math.round(dimensions.height * previewScale));
+    if (canvas.width !== previewWidth) canvas.width = previewWidth;
+    if (canvas.height !== previewHeight) canvas.height = previewHeight;
+    ctx.setTransform(previewWidth / dimensions.width, 0, 0, previewHeight / dimensions.height, 0, 0);
+    for (const url of imageCacheRef.current.keys()) if (url !== sourceUrl && url !== backgroundUrl) imageCacheRef.current.delete(url);
     if (!screen || !sourceUrl) {
-      ctx.fillStyle = project.style.backgroundStart; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "rgba(90,82,110,.12)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = project.style.backgroundStart; ctx.fillRect(0, 0, dimensions.width, dimensions.height);
+      ctx.fillStyle = "rgba(90,82,110,.12)"; ctx.fillRect(0, 0, dimensions.width, dimensions.height);
       setElements([]); onElements?.([]); onUnsafeElements?.([]); onOverflow(false); return () => { cancelled = true; };
     }
     const loadImage = (url: string) => {
@@ -138,7 +152,7 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
       const centerY = gesture.startTransform.centerY + (event.clientY - gesture.startY) / bounds.height * 100;
       const vertical = Math.abs(centerX - 50) < 1.2;
       const horizontal = Math.abs(centerY - 50) < 1.2;
-      setGuides({ vertical, horizontal });
+      setGuides((current) => current.vertical === vertical && current.horizontal === horizontal ? current : { vertical, horizontal });
       transform = {
         ...transform,
         centerX: Math.min(200, Math.max(-100, vertical ? 50 : centerX)),
@@ -154,11 +168,19 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
       const rotation = ((rawRotation + 180) % 360 + 360) % 360 - 180;
       transform = { ...transform, rotation };
     }
-    onTransform(gesture.element, transform);
+    pendingTransform.current = { element: gesture.element, transform };
+    if (transformFrame.current === null) transformFrame.current = window.requestAnimationFrame(() => {
+      transformFrame.current = null;
+      const pending = pendingTransform.current; pendingTransform.current = null;
+      if (pending) onTransform(pending.element, pending.transform);
+    });
   };
 
   const finishGesture = (event: PointerEvent<HTMLDivElement>) => {
     if (!gestureRef.current || gestureRef.current.pointerId !== event.pointerId) return;
+    if (transformFrame.current !== null) { window.cancelAnimationFrame(transformFrame.current); transformFrame.current = null; }
+    const pending = pendingTransform.current; pendingTransform.current = null;
+    if (pending) onTransform?.(pending.element, pending.transform);
     gestureRef.current = null;
     setGuides({ vertical: false, horizontal: false });
     if (wrapperRef.current?.hasPointerCapture(event.pointerId)) wrapperRef.current.releasePointerCapture(event.pointerId);
