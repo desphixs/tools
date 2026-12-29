@@ -802,7 +802,7 @@ export function DeviceMockupsEditor() {
         <ToolBrandMark />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">Device Mockups</h1>
-          <p className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : "Create a device mockup"}</p>
+          <p className="text-xs text-muted-foreground">{dirty ? "Changes not downloaded" : "Create a device mockup"}</p>
         </div>
         <div className="flex items-center gap-1">
           <Button variant="ghost" size="icon" aria-label="Undo" title="Undo" disabled={!historyAvailability.canUndo} onClick={undo}><Undo2 /></Button>
@@ -839,9 +839,9 @@ export function DeviceMockupsEditor() {
 
       <nav aria-label="Editor sections" className="flex gap-2 overflow-x-auto border-b border-border bg-background px-4 py-2 text-xs xl:hidden"><a href="#mockup-library" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Choose mockup</a><a href="#screenshot-panel" className="shrink-0 rounded-[var(--radius-control)] border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">Screenshot &amp; crop</a></nav>
       <main className="grid flex-1 grid-cols-1 xl:h-[calc(100dvh-4rem)] xl:min-h-0 xl:grid-cols-[260px_minmax(0,1fr)_320px] xl:overflow-hidden">
-        <MockupLibrary templates={templates} selected={selectedTemplate} loading={!catalogReady} onSelect={selectTemplate} />
+        <MockupLibrary templates={templates} selected={selectedTemplate} loading={!catalogReady} onSelect={selectTemplate} onNavigate={handleHomeNavigation} />
 
-        <section className="order-1 flex min-h-[48vh] flex-col bg-workspace xl:order-2 xl:min-h-0" aria-label="Mockup preview">
+        <section id="mockup-preview" className="order-1 flex min-h-[48vh] scroll-mt-4 flex-col bg-workspace xl:order-2 xl:min-h-0" aria-label="Mockup preview">
           <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 text-xs text-muted-foreground">
             <span className="truncate">{selectedTemplate?.name ?? "Preview"}</span>
             <span className="shrink-0 tabular-nums">{dimensions ? `${dimensions.width} × ${dimensions.height}` : ""}</span>
