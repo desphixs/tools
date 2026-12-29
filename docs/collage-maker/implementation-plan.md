@@ -1,16 +1,16 @@
 # Collage Maker improvement plan
 
-This plan covers the proposed improvements to photo placement, layouts, canvas editing, accessibility, saving, and export. The earlier review was based on source inspection; the development server did not finish loading the editor, so begin with hands-on verification before treating any suspected behavior as a confirmed defect.
+This plan covers the proposed improvements to photo placement, layouts, canvas editing, accessibility, saving, and export. The earlier review was based on source inspection; the development server did not finish loading the editor. Hands-on verification is deferred until section 6 at the user's request.
 
 Deliver the work in the order below, using small, coherent commits. Keep the existing local-first workflow, undo/redo, image limits, project import/export, light and dark themes, and responsive layout working throughout. Use concise copy, shared design tokens, accessible controls, and feature-focused code. Read the relevant installed Next.js documentation before changing application code.
 
 ## 1. Establish the baseline and safe editing behavior
 
-- [ ] Run the current editor and exercise image upload, replacement, paste and drop, layout changes, crop, undo/redo, draft recovery, project save/open, and PNG/JPEG export on desktop and a narrow viewport. Record reproducible problems and check the existing storage and rendering limits.
-- [ ] Define expected behavior for edits as atomic undoable operations. Undo and redo must restore composition, image assignments, crop settings, and selection where practical, including after layout changes and image swaps.
-- [ ] Make general **Add images** fill empty cells first, independent of the currently selected occupied cell. Keep **Replace image** explicit and scoped to the selected cell. Define what happens when uploads exceed available space: offer to add cells or leave extras in the photo tray, without silently replacing placed photos. Report skipped or unsupported files and capacity limits clearly.
-- [ ] Handle image decoding and storage failures without losing successful uploads or unrelated edits. Avoid overwriting changes made while files are being processed, and keep the interface responsive for multi-image uploads.
-- [ ] Verify that selecting, adding, replacing, removing, pasting, and dropping images have predictable results, including a full collage, multiple uploads, failures, and undo/redo.
+- [x] Establish the baseline from source. The current limits are 36 cells, 40 MB per image, 16,000 pixels per source dimension, 32 million source pixels, and 4,096 pixels per canvas dimension with a 16-million-pixel canvas limit. The requested desktop and narrow-screen walkthrough, including recovery and export, is deferred to section 6; no runtime problems have been confirmed in this section.
+- [x] Define edits as atomic undoable operations. History stores the composition, image assignments, crop settings, and selected cell, including across layout changes. Image swaps are planned in section 2.
+- [x] Make general **Add images** fill empty cells first, independent of the selected occupied cell. Keep cell replacement explicit. When space runs out, offer to add cells and explain that the layout will be rearranged; unplaced images are reported and can be selected again. A reusable photo tray is planned in section 2. Report skipped or unsupported files and capacity limits.
+- [x] Handle image decoding and storage failures per file, retaining successful placements and reporting failures. Apply uploads to the latest composition after decoding, protect a targeted cell that changed while loading, and process multi-image uploads asynchronously.
+- [x] Implement the selecting, adding, replacing, removing, pasting, and dropping flows for the cases described above. Their hands-on verification, including full collages, failures, and undo/redo, is deferred to section 6; this checkbox records implementation, not a test result.
 
 ## 2. Photo tray and accessible cell management
 
