@@ -47,7 +47,8 @@ export type CollageComposition = {
     imageY: number;
   };
   layout: {
-    type: "grid" | "diagonal";
+    type: "grid" | "diagonal" | "template";
+    templateId?: string;
     rows: number;
     columns: number;
     gap: number;
@@ -119,7 +120,7 @@ export function createGridCells(composition: CollageComposition, rows: number, c
     const y = padding + row * (cellHeight + gap);
     const existing = previous[index];
     return existing
-      ? { ...existing, x, y, width: cellWidth, height: cellHeight, rotation: 0, cornerRadius: Math.min(existing.cornerRadius, Math.min(cellWidth, cellHeight) / 2) }
+      ? { ...existing, x, y, width: cellWidth, height: cellHeight }
       : createCell(index, x, y, cellWidth, cellHeight, previous.length === 0 ? `cell-${index + 1}` : undefined);
   });
 }
@@ -144,9 +145,7 @@ export function createDiagonalCells(composition: CollageComposition, count = 25,
       y: startY + row * spacing - side / 2,
       width: side,
       height: side,
-      rotation: 45,
-      shape: "rectangle" as const,
-      cornerRadius: 0,
+      ...(!existing ? { rotation: 45, shape: "rectangle" as const, cornerRadius: 0 } : {}),
     };
   });
 }
@@ -163,7 +162,7 @@ export function validateComposition(value: unknown): value is CollageComposition
     data.canvas.width >= 200 && data.canvas.width <= MAX_CANVAS_DIMENSION && data.canvas.height >= 200 && data.canvas.height <= MAX_CANVAS_DIMENSION && data.canvas.width * data.canvas.height <= MAX_CANVAS_PIXELS &&
     num(data.canvas.radius, 0, 1000) &&
     ["solid", "gradient", "image"].includes(data.background?.type) && color(data.background.color) && color(data.background.gradientFrom) && color(data.background.gradientTo) && num(data.background.gradientAngle, 0, 360) && id(data.background.imageId) && ["cover", "contain"].includes(data.background.imageFit) && num(data.background.imageZoom, 0.25, 5) && num(data.background.imageX, -300, 300) && num(data.background.imageY, -300, 300) &&
-    ["grid", "diagonal"].includes(data.layout?.type) && num(data.layout.rows, 1, 6) && num(data.layout.columns, 1, 6) && num(data.layout.gap, 0, 400) && num(data.layout.padding, 0, 1000) &&
+    ["grid", "diagonal", "template"].includes(data.layout?.type) && (data.layout.templateId === undefined || ["photo-dump", "comparison", "story", "banner", "editorial"].includes(data.layout.templateId)) && (data.layout.type !== "template" || typeof data.layout.templateId === "string") && num(data.layout.rows, 1, 6) && num(data.layout.columns, 1, 6) && num(data.layout.gap, 0, 400) && num(data.layout.padding, 0, 1000) &&
     Array.isArray(data.cells) && data.cells.length > 0 && data.cells.length <= MAX_CELLS && data.cells.every((cell) =>
       Boolean(cell && typeof cell === "object") && typeof cell.id === "string" && cell.id.length > 0 && cell.id.length <= 80 && id(cell.assetId) &&
       num(cell.x, -MAX_CANVAS_DIMENSION * 2, MAX_CANVAS_DIMENSION * 3) && num(cell.y, -MAX_CANVAS_DIMENSION * 2, MAX_CANVAS_DIMENSION * 3) && num(cell.width, 24, MAX_CANVAS_DIMENSION * 2) && num(cell.height, 24, MAX_CANVAS_DIMENSION * 2) && num(cell.rotation, -360, 360) &&
