@@ -1,9 +1,9 @@
 export const PLACEMENT_CATALOG_VERSION = 1 as const;
-export const SPEC_VERIFIED_ON = "2026-11-23" as const;
+export const SPEC_VERIFIED_ON = "2026-12-29" as const;
 
 export type SocialPlacement = {
   id: string;
-  platform: "Pinterest" | "YouTube" | "LinkedIn";
+  platform: "Pinterest" | "YouTube" | "LinkedIn" | "App Store";
   name: string;
   folder: string;
   width: number;
@@ -57,6 +57,30 @@ export const SOCIAL_PLACEMENTS = [
     recommendedFormat: "JPEG",
     sourceUrl: "https://www.linkedin.com/help/linkedin/answer/a427596/",
     sourceNote: "LinkedIn recommends 1200 × 628 px at 1.91:1 for horizontal single image ads.",
+  },
+  {
+    id: "linkedin-single-image-ad-square", platform: "LinkedIn", name: "Single image ad · square", folder: "single-image-ad-square", width: 1200, height: 1200, recommendedFormat: "JPEG",
+    sourceUrl: "https://www.linkedin.com/help/linkedin/answer/a427596/", sourceNote: "LinkedIn recommends 1200 × 1200 px for square single image ads.",
+  },
+  {
+    id: "linkedin-single-image-ad-vertical", platform: "LinkedIn", name: "Single image ad · vertical", folder: "single-image-ad-vertical", width: 720, height: 900, recommendedFormat: "JPEG",
+    sourceUrl: "https://www.linkedin.com/help/linkedin/answer/a427596/", sourceNote: "LinkedIn recommends 720 × 900 px at 4:5; vertical ads serve on mobile.",
+  },
+  {
+    id: "app-store-iphone-large-portrait", platform: "App Store", name: "iPhone large · portrait", folder: "iphone-large-portrait", width: 1320, height: 2868, recommendedFormat: "PNG",
+    sourceUrl: "https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications", sourceNote: "Apple accepts 1320 × 2868 px for a large iPhone display. Screenshots must be PNG or JPEG without transparency.",
+  },
+  {
+    id: "app-store-iphone-large-landscape", platform: "App Store", name: "iPhone large · landscape", folder: "iphone-large-landscape", width: 2868, height: 1320, recommendedFormat: "PNG",
+    sourceUrl: "https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications", sourceNote: "Apple accepts 2868 × 1320 px for a large iPhone display. Screenshots must be PNG or JPEG without transparency.",
+  },
+  {
+    id: "app-store-ipad-13-portrait", platform: "App Store", name: "iPad 13-inch · portrait", folder: "ipad-13-portrait", width: 2064, height: 2752, recommendedFormat: "PNG",
+    sourceUrl: "https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications", sourceNote: "Apple accepts 2064 × 2752 px for a 13-inch iPad. Screenshots must be PNG or JPEG without transparency.",
+  },
+  {
+    id: "app-store-ipad-13-landscape", platform: "App Store", name: "iPad 13-inch · landscape", folder: "ipad-13-landscape", width: 2752, height: 2064, recommendedFormat: "PNG",
+    sourceUrl: "https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications", sourceNote: "Apple accepts 2752 × 2064 px for a 13-inch iPad. Screenshots must be PNG or JPEG without transparency.",
   },
 ] as const satisfies readonly SocialPlacement[];
 

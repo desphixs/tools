@@ -365,8 +365,9 @@ export function SocialAssetExporterEditor() {
     const current = stateRef.current.composition;
     const selected = current.selectedPlacementIds.includes(id);
     if (selected && current.selectedPlacementIds.length <= 1) return setError("Keep at least one placement in the pack.");
-    if (!selected && current.selectedPlacementIds.length >= MAX_PACK_OUTPUTS) return setError("The first release supports up to four placements in one pack.");
+    if (!selected && current.selectedPlacementIds.length >= MAX_PACK_OUTPUTS) return setError(`Choose up to ${MAX_PACK_OUTPUTS} placements per pack.`);
     const next = selected ? current.selectedPlacementIds.filter((placementId) => placementId !== id) : [...current.selectedPlacementIds, id];
+    if (next.reduce((sum, placementId) => sum + PLACEMENT_BY_ID[placementId].width * PLACEMENT_BY_ID[placementId].height, 0) > MAX_PACK_OUTPUT_PIXELS) return setError(`This selection exceeds the ${MAX_PACK_OUTPUT_PIXELS / 1_000_000} megapixel pack limit. Remove a size first.`);
     commit({ ...current, selectedPlacementIds: next });
     if (!next.includes(activePlacement)) setActivePlacement(next[0]);
   }, [activePlacement, commit]);
@@ -375,6 +376,7 @@ export function SocialAssetExporterEditor() {
     const current = stateRef.current;
     const source = current.assets.find((asset) => asset.id === current.composition.sourceId);
     if (!source) return setError("Add a master image before exporting the pack.");
+    if (current.composition.outputFormat !== "image/jpeg" && current.composition.selectedPlacementIds.some((id) => PLACEMENT_BY_ID[id].platform === "App Store")) return setError("Choose JPEG for App Store screenshots. Apple requires images without an alpha channel; JPEG ensures an opaque export.");
     if (selectedUpscales.length && !acceptUpscale) return setError("Review the source upscaling warning and confirm before exporting.");
     const loadedSource = images[source.id];
     if (!loadedSource) return setError("The master image is still loading. Try export again in a moment.");
@@ -452,6 +454,8 @@ export function SocialAssetExporterEditor() {
         <h2 className="text-sm font-semibold">Pack overview</h2>
         <span className="text-xs text-muted-foreground">{selectedIds.length} of {MAX_PACK_OUTPUTS} selected</span>
       </div>
+      <p className="mb-2 text-[11px] text-muted-foreground">Up to {MAX_PACK_OUTPUTS} sizes and {MAX_PACK_OUTPUT_PIXELS / 1_000_000} megapixels total. Limits are provisional for browser memory; ZIP limit is 100 MB.</p>
+      {selectedIds.some((id) => PLACEMENT_BY_ID[id].platform === "App Store") && <p className="mb-2 text-[11px] text-muted-foreground">App Store screenshots export as JPEG to ensure no alpha channel. Select JPEG for this pack.</p>}
       <div className="space-y-2">
         {SOCIAL_PLACEMENTS.map((placement) => <PlacementCard key={placement.id} placement={placement} selected={selectedIds.includes(placement.id as PlacementId)} active={activePlacement === placement.id} onToggle={() => togglePlacement(placement.id as PlacementId)} onOpen={() => setActivePlacement(placement.id as PlacementId)} source={sourceAsset} composition={composition} actualSize={actualSizes[placement.id]} />)}
       </div>

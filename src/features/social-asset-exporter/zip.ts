@@ -1,4 +1,4 @@
-import { MAX_ARCHIVE_BYTES } from "./model";
+import { MAX_ARCHIVE_BYTES, MAX_PACK_OUTPUTS } from "./model";
 
 export type ArchiveEntry = { path: string; blob: Blob };
 
@@ -34,7 +34,7 @@ function header(size: number) {
 }
 
 export async function createZip(entries: ArchiveEntry[]) {
-  if (entries.length === 0 || entries.length > 4) throw new Error("A pack must contain between one and four image files.");
+  if (entries.length === 0 || entries.length > MAX_PACK_OUTPUTS) throw new Error(`A pack must contain between one and ${MAX_PACK_OUTPUTS} image files.`);
   const normalizedPaths = entries.map((entry) => normalizePath(entry.path));
   if (new Set(normalizedPaths).size !== normalizedPaths.length) throw new Error("Two outputs have the same filename. Rename the pack and try again.");
   const totalBytes = entries.reduce((total, entry) => total + entry.blob.size, 0);

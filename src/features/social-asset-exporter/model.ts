@@ -5,11 +5,12 @@ export const MAX_LOGO_BYTES = 10 * 1024 * 1024;
 export const MAX_SOURCE_SIDE = 16_000;
 export const MAX_SOURCE_PIXELS = 32_000_000;
 export const MAX_OUTPUT_PIXELS = 16_000_000;
-export const MAX_PACK_OUTPUT_PIXELS = 24_000_000;
+// Conservative provisional limits; revisit after browser performance measurements.
+export const MAX_PACK_OUTPUT_PIXELS = 64_000_000;
 export const MAX_PROJECT_BYTES = 72 * 1024 * 1024;
 export const MAX_PROJECT_ASSET_BYTES = 50 * 1024 * 1024;
 export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
-export const MAX_PACK_OUTPUTS = 4;
+export const MAX_PACK_OUTPUTS = 12;
 export const SOURCE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 export type SourceMimeType = (typeof SOURCE_MIME_TYPES)[number];
 export type OutputMimeType = SourceMimeType;
