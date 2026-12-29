@@ -75,7 +75,7 @@ export function GalleryCanvas({ project, screen, sourceUrl, backgroundUrl, showS
     if (!screen || !sourceUrl) {
       ctx.fillStyle = project.style.backgroundStart; ctx.fillRect(0, 0, dimensions.width, dimensions.height);
       ctx.fillStyle = "rgba(90,82,110,.12)"; ctx.fillRect(0, 0, dimensions.width, dimensions.height);
-      setElements([]); onElements?.([]); onUnsafeElements?.([]); onOverflow(false); return () => { cancelled = true; };
+      queueMicrotask(() => { if (!cancelled) { setElements([]); onElements?.([]); onUnsafeElements?.([]); onOverflow(false); } }); return () => { cancelled = true; };
     }
     const loadImage = (url: string) => {
       let pending = imageCacheRef.current.get(url);

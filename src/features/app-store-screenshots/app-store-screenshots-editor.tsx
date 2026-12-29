@@ -32,6 +32,7 @@ import { createSampleScreens } from "./sample";
 
 type LiveAsset = ScreenshotAsset & { url: string };
 type EditorTab = "design" | "screenshot" | "object";
+const projectAssetIds = (candidate: GalleryProject) => [...candidate.screens.map((screen) => screen.assetId), ...(candidate.style.backgroundAssetId ? [candidate.style.backgroundAssetId] : [])];
 const selectClass = "h-9 w-full rounded-[var(--radius-control)] border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50";
 const fieldClass = "block space-y-1.5 text-sm";
 
@@ -53,7 +54,8 @@ function OverrideField({ label, overridden, onReset, children }: { label: string
 
 function TransformInput({ label, value, min, max, step, onCommit }: { label: string; value: number; min: number; max: number; step: number; onCommit: (value: number) => void }) {
   const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+  const [previousValue, setPreviousValue] = useState(value);
+  if (value !== previousValue) { setPreviousValue(value); setDraft(String(value)); }
   const commit = () => {
     const parsed = Number(draft);
     if (!Number.isFinite(parsed)) { setDraft(String(value)); return; }
@@ -112,6 +114,8 @@ export function AppStoreScreenshotsEditor() {
   const [tab, setTab] = useState<EditorTab>("design");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [ready, setReady] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const [recoveryPending, setRecoveryPending] = useState(false);
   const [sampleMode, setSampleMode] = useState(false);
   const [saved, setSaved] = useState<"saving" | "saved" | "session">("saving");
@@ -147,8 +151,7 @@ export function AppStoreScreenshotsEditor() {
   const sampleActive = useRef(false);
   const beforeSample = useRef<{ project: GalleryProject; assets: Record<string, LiveAsset>; selectedId: string | null; undo: GalleryProject[]; redo: GalleryProject[] } | null>(null);
 
-  const projectAssetIds = (candidate: GalleryProject) => [...candidate.screens.map((screen) => screen.assetId), ...(candidate.style.backgroundAssetId ? [candidate.style.backgroundAssetId] : [])];
-  const pruneUndoAssets = () => {
+  const pruneUndoAssets = useCallback(() => {
     const referenced = () => new Set([
       ...projectAssetIds(projectRef.current),
       ...undoStack.current.flatMap(projectAssetIds),
@@ -157,6 +160,7 @@ export function AppStoreScreenshotsEditor() {
     const totalReferencedBytes = (ids: Set<string>) => [...ids].reduce((sum, id) => sum + (assetsRef.current[id]?.bytes ?? 0), 0);
     while (totalReferencedBytes(referenced()) > MAX_TOTAL_SOURCE_BYTES * 2 && undoStack.current.length) undoStack.current.shift();
     while (totalReferencedBytes(referenced()) > MAX_TOTAL_SOURCE_BYTES * 2 && redoStack.current.length) redoStack.current.shift();
+    setCanUndo(undoStack.current.length > 0); setCanRedo(redoStack.current.length > 0);
     const keep = referenced();
     const next: Record<string, LiveAsset> = {};
     for (const [id, asset] of Object.entries(assetsRef.current)) {
@@ -164,7 +168,7 @@ export function AppStoreScreenshotsEditor() {
       else { URL.revokeObjectURL(asset.url); assetUrls.current.delete(asset.url); }
     }
     assetsRef.current = next; setAssets(next);
-  };
+  }, []);
 
   useEffect(() => { projectRef.current = project; }, [project]);
   useEffect(() => { assetsRef.current = assets; }, [assets]);
@@ -181,10 +185,11 @@ export function AppStoreScreenshotsEditor() {
     redoStack.current = [];
     projectRef.current = complete; setProject(complete); setError(null);
     pruneUndoAssets();
-  }, []);
+  }, [pruneUndoAssets]);
 
   useEffect(() => {
     let cancelled = false;
+    const urls = assetUrls.current;
     async function restore() {
       const fresh = createDefaultProject();
       try {
@@ -222,15 +227,15 @@ export function AppStoreScreenshotsEditor() {
       } finally { if (!cancelled) setReady(true); }
     }
     void restore();
-    return () => { cancelled = true; for (const url of assetUrls.current) URL.revokeObjectURL(url); assetUrls.current.clear(); };
+    return () => { cancelled = true; for (const url of urls) URL.revokeObjectURL(url); urls.clear(); };
   }, []);
 
   useEffect(() => {
     const revision = ++draftRevision.current;
     if (!ready || recoveryPending || sampleMode) return;
-    setSaved("saving");
     const timer = window.setTimeout(() => {
       if (sampleActive.current) return;
+      setSaved("saving");
       if (projectAssetIds(project).some((id) => unsavedAssets.current.has(id))) {
         setSaved("session");
         return;
@@ -294,7 +299,7 @@ export function AppStoreScreenshotsEditor() {
     if (slots <= 0) { setNotice("A screenshot set can contain up to 10 screens. Remove a screen before adding another."); setBusy(""); return; }
     const chosen = incoming.slice(0, slots);
     let nextScreens = [...current.screens];
-    let currentAssets = { ...assetsRef.current };
+    const currentAssets = { ...assetsRef.current };
     const backgroundBytes = current.style.backgroundAssetId ? currentAssets[current.style.backgroundAssetId]?.bytes ?? 0 : 0;
     let added = 0;
     let storageFailed = false;
@@ -646,7 +651,7 @@ export function AppStoreScreenshotsEditor() {
     }
     projectRef.current = previous.project; setProject(previous.project);
     assetsRef.current = previous.assets; setAssets(previous.assets);
-    undoStack.current = previous.undo; redoStack.current = previous.redo;
+    undoStack.current = previous.undo; redoStack.current = previous.redo; setCanUndo(previous.undo.length > 0); setCanRedo(previous.redo.length > 0);
     setSelectedId(previous.selectedId); setSelectedElement(null); setTab("design"); setOverviewOpen(false);
     beforeSample.current = null; sampleActive.current = false; setSampleMode(false);
     setError(null); setNotice("Sample closed. Your previous set is unchanged.");
@@ -665,7 +670,7 @@ export function AppStoreScreenshotsEditor() {
       }
       const next = { ...createDefaultProject(), name: "Sample gallery", screens: sample.screens };
       assetsRef.current = nextAssets; setAssets(nextAssets); projectRef.current = next; setProject(next);
-      undoStack.current = []; redoStack.current = []; setSelectedId(sample.screens[0].id); setSelectedElement(null); setTab("design");
+      undoStack.current = []; redoStack.current = []; setCanUndo(false); setCanRedo(false); setSelectedId(sample.screens[0].id); setSelectedElement(null); setTab("design");
       setNotice("Explore this sample. Your local set is unchanged until you choose Keep sample.");
     } catch (cause) {
       exitSample(); setError(cause instanceof Error ? cause.message : "Could not create the sample. Add your own screenshots instead.");
@@ -719,8 +724,8 @@ export function AppStoreScreenshotsEditor() {
             <p className="mt-1.5 text-sm text-muted-foreground">Create a cohesive gallery from your app screenshots.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={undo} disabled={!undoStack.current.length || !!busy} aria-label="Undo"><Undo2 data-icon="inline-start" /> Undo</Button>
-            <Button variant="outline" onClick={redo} disabled={!redoStack.current.length || !!busy} aria-label="Redo"><Redo2 data-icon="inline-start" /> Redo</Button>
+            <Button variant="outline" onClick={undo} disabled={!canUndo || !!busy} aria-label="Undo"><Undo2 data-icon="inline-start" /> Undo</Button>
+            <Button variant="outline" onClick={redo} disabled={!canRedo || !!busy} aria-label="Redo"><Redo2 data-icon="inline-start" /> Redo</Button>
             <Button variant="ghost" onClick={reset} disabled={!ready || !!busy}><RotateCcw data-icon="inline-start" /> {sampleMode ? "Exit sample" : "New set"}</Button>
           </div>
         </div>
