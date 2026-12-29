@@ -248,6 +248,7 @@ export function GifMakerEditor() {
   const addImageInputRef = useRef<HTMLInputElement>(null);
   const ownedSourceUrls = useRef(new Set<string>());
   const activeExport = useRef<ActiveExport | null>(null);
+  const sourcePreparation = useRef<AbortController | null>(null);
 
   const clearGenerated = useCallback(() => {
     setGenerated((current) => current && !current.outdated ? { ...current, outdated: true } : current);
@@ -260,6 +261,7 @@ export function GifMakerEditor() {
   }, [generated?.url]);
 
   useEffect(() => () => {
+    sourcePreparation.current?.abort();
     activeExport.current?.controller.abort();
     activeExport.current?.session?.cancel();
     for (const url of ownedSourceUrls.current) URL.revokeObjectURL(url);
@@ -327,9 +329,12 @@ export function GifMakerEditor() {
       return;
     }
     const url = trackUrl(file);
+    const controller = new AbortController();
+    sourcePreparation.current = controller;
     setPreparingSources(true);
     try {
-      const metadata = await readVideoMetadata(url);
+      const metadata = await readVideoMetadata(url, controller.signal);
+      if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
       if (metadata.duration < 2 / MAX_VIDEO_FPS) {
         throw new Error("This video is too short to make a GIF. Choose a video at least 0.14 seconds long.");
       }
@@ -345,8 +350,10 @@ export function GifMakerEditor() {
       setNotice("Video loaded. Choose a clip up to 10 seconds long.");
     } catch (loadError) {
       releaseUrl(url);
-      setError(createAbortMessage(loadError));
+      if (controller.signal.aborted) setNotice("Loading cancelled. Your previous edit is unchanged.");
+      else setError(createAbortMessage(loadError));
     } finally {
+      if (sourcePreparation.current === controller) sourcePreparation.current = null;
       setPreparingSources(false);
     }
   }, [clearGenerated, releaseUrl, trackUrl, video]);
@@ -374,14 +381,18 @@ export function GifMakerEditor() {
     }
 
     const urls: string[] = [];
+    const controller = new AbortController();
+    sourcePreparation.current = controller;
     setPreparingSources(true);
     try {
       let totalPixels = existing.reduce((total, frame) => total + frame.width * frame.height, 0);
       const nextImages: ImageFrame[] = [];
       for (const file of selectedFiles) {
+        if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
         const url = trackUrl(file);
         urls.push(url);
-        const loaded = await loadImage(url);
+        const loaded = await loadImage(url, controller.signal);
+        if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
         if (loaded.width > MAX_IMAGE_DIMENSION || loaded.height > MAX_IMAGE_DIMENSION || loaded.width * loaded.height > MAX_IMAGE_PIXELS) {
           throw new Error(`${file.name} has dimensions that are too large to process in the browser.`);
         }
@@ -401,8 +412,10 @@ export function GifMakerEditor() {
       setNotice(`${nextImages.length} ${nextImages.length === 1 ? "image" : "images"} ${append ? "added" : "loaded"}.`);
     } catch (loadError) {
       for (const url of urls) releaseUrl(url);
-      setError(createAbortMessage(loadError));
+      if (controller.signal.aborted) setNotice("Loading cancelled. Your previous edit is unchanged.");
+      else setError(createAbortMessage(loadError));
     } finally {
+      if (sourcePreparation.current === controller) sourcePreparation.current = null;
       setPreparingSources(false);
     }
   }, [clearGenerated, images, releaseUrl, settings.frameDuration, trackUrl]);
@@ -717,6 +730,7 @@ export function GifMakerEditor() {
               <Button type="button" onClick={() => (mode === "video" ? videoInputRef.current : imageInputRef.current)?.click()} disabled={busy || preparingSources}>
                 {mode === "video" ? "Choose video" : "Choose images"}
               </Button>
+              {preparingSources && <Button type="button" variant="outline" onClick={() => sourcePreparation.current?.abort()}>Cancel loading</Button>}
               <p className="text-xs text-muted-foreground">Your files stay on this device.</p>
             </div>
             {error && <p className="rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
@@ -792,7 +806,7 @@ export function GifMakerEditor() {
                 <CardDescription>Adjust the timing and output for your GIF.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
-                {preparingSources && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading media…</p>}
+                {preparingSources && <div className="flex items-center justify-between gap-2"><p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading media…</p><Button type="button" size="sm" variant="outline" onClick={() => sourcePreparation.current?.abort()}>Cancel loading</Button></div>}
                 <Tabs value={mode} onValueChange={onModeChange}>
                   <TabsList className="grid h-10 w-full grid-cols-2">
                     <TabsTrigger value="video" disabled={busy || preparingSources}><FileVideo data-icon="inline-start" /> From video</TabsTrigger>
