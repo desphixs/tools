@@ -131,9 +131,9 @@ function RangeSetting({
       <Slider
         id={id}
         aria-label={label}
-        value={[value]}
-        min={min}
-        max={max}
+        value={[max <= min ? 0 : value]}
+        min={max <= min ? 0 : min}
+        max={max <= min ? 1 : max}
         step={step}
         disabled={max <= min}
         onValueChange={(values) => onChange(typeof values === "number" ? values : values[0] ?? value)}
@@ -397,11 +397,17 @@ export function DeviceMockupsEditor() {
     if (!canvas || !selectedTemplate || !sceneImage || sceneTemplateId !== `${selectedTemplate.id}@${selectedTemplate.version}` ||
       sceneImage.width !== selectedTemplate.sceneWidth || sceneImage.height !== selectedTemplate.sceneHeight ||
       (asset && (!screenshotImage || screenshotAssetId !== asset.id))) return;
-    try {
-      renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, composition, !previewMode, 1, sceneLayers);
-    } catch {
-      setError("The mockup preview could not be rendered. Try another scene or screenshot.");
-    }
+    // Coalesce rapid pointer and slider updates and render the editor at a bounded
+    // resolution. Export renders independently at the requested full size.
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const previewScale = Math.min(1, 1100 / Math.max(selectedTemplate.sceneWidth, selectedTemplate.sceneHeight));
+        renderMockup(canvas, selectedTemplate, sceneImage, screenshotImage, composition, !previewMode, previewScale, sceneLayers);
+      } catch {
+        setError("The mockup preview could not be rendered. Try another scene or screenshot.");
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [asset, composition, previewMode, sceneImage, sceneLayers, sceneTemplateId, screenshotImage, screenshotAssetId, selectedTemplate]);
 
   useEffect(() => {
@@ -435,7 +441,7 @@ export function DeviceMockupsEditor() {
     updateComposition({ templateId: template.id, templateVersion: template.version });
   };
 
-  const addImage = async (file: File) => {
+  const addImage = useCallback(async (file: File) => {
     setError(null);
     setNotice(null);
     if (!SUPPORTED_MIME_TYPES.includes(file.type)) {
@@ -477,7 +483,7 @@ export function DeviceMockupsEditor() {
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
-  };
+  }, [applyEdit]);
 
   const openFilePicker = () => imageInputRef.current?.click();
 
@@ -507,7 +513,7 @@ export function DeviceMockupsEditor() {
     };
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, []);
+  }, [addImage]);
 
   const removeImage = () => {
     const next = { ...compositionRef.current, assetId: null, zoom: 1, panX: 0, panY: 0 };
@@ -730,7 +736,7 @@ export function DeviceMockupsEditor() {
       onPointerUp={handleScreenPointerUp}
       onPointerCancel={handleScreenPointerUp}
       onKeyDown={handleCanvasKeyDown}
-      className={`block max-h-full max-w-full rounded-[var(--radius-control)] object-contain shadow-[var(--shadow-card)] outline-none focus-visible:ring-2 focus-visible:ring-ring ${asset && !previewMode ? "touch-none" : ""}`}
+      className={`block max-h-[60vh] max-w-full rounded-[var(--radius-control)] object-contain shadow-[var(--shadow-card)] outline-none focus-visible:ring-2 focus-visible:ring-ring xl:max-h-full ${asset && !previewMode ? "touch-none" : ""}`}
       style={{ width: "auto", height: "auto", aspectRatio: `${selectedTemplate.sceneWidth}/${selectedTemplate.sceneHeight}` }}
     />
   ) : (
@@ -807,14 +813,14 @@ export function DeviceMockupsEditor() {
             onDrop={handleDrop}
             className={`checkerboard relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8 ${draggingFile ? "ring-2 ring-inset ring-primary" : ""}`}
           >
-            <div className="flex max-h-full max-w-full items-center justify-center">
+            <div className="flex h-full w-full items-center justify-center overflow-hidden">
               {canvasContent}
             </div>
             {!asset && selectedTemplate && sceneImage && <div className="absolute bottom-5 left-1/2 flex w-[min(90%,24rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[var(--radius-card)] border border-border bg-background p-3 shadow-[var(--shadow-card)]"><Button size="sm" onClick={openFilePicker} disabled={busy !== null}><ImagePlus /> Choose screenshot</Button><Button variant="outline" size="sm" onClick={() => void useSample()} disabled={busy !== null}>{busy === "sample" ? "Creating sample…" : "Try a sample"}</Button></div>}
             {draggingFile && <div className="pointer-events-none absolute inset-4 flex items-center justify-center rounded-[var(--radius-card)] border-2 border-dashed border-primary bg-background/75 text-sm font-medium">Drop screenshot to add it</div>}
           </div>
           <div className="flex min-h-9 items-center justify-between gap-3 border-t border-border/70 px-4 py-2 text-[11px] text-muted-foreground">
-            <span className="truncate">{asset ? "Drag the screenshot inside the screen to adjust its crop. Use arrow keys for precise movement." : "Add a screenshot to place it on the selected screen."}</span>
+            <span className="truncate" role="status">{busy === "sample" ? "Creating sample…" : busy === "export" ? "Exporting image…" : !asset ? "Add a screenshot to enable export." : !screenImageReady || !sceneImage ? "Preparing preview…" : previewMode ? "Finished preview" : "Drag the screen or use crop controls to reposition."}</span>
             <div role="group" aria-label="Preview mode" className="flex shrink-0 items-center gap-1">
               <Button size="xs" variant={previewMode ? "ghost" : "secondary"} aria-pressed={!previewMode} onClick={() => setPreviewMode(false)}>Edit</Button>
               <Button size="xs" variant={previewMode ? "secondary" : "ghost"} aria-pressed={previewMode} onClick={() => setPreviewMode(true)}>Finished</Button>
@@ -859,8 +865,8 @@ export function DeviceMockupsEditor() {
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">The screenshot keeps its proportions. Fill crops edges; Fit may leave blank space.</p>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Button variant={composition.fit === "fill" ? "secondary" : "outline"} size="sm" aria-pressed={composition.fit === "fill"} onClick={() => updateComposition({ fit: "fill", zoom: 1, panX: 0, panY: 0 })}>Fill screen</Button>
-                <Button variant={composition.fit === "fit" ? "secondary" : "outline"} size="sm" aria-pressed={composition.fit === "fit"} onClick={() => updateComposition({ fit: "fit", zoom: 1, panX: 0, panY: 0 })}>Fit image</Button>
+                <Button variant={composition.fit === "fill" ? "secondary" : "outline"} size="sm" disabled={!asset} aria-pressed={composition.fit === "fill"} onClick={() => updateComposition({ fit: "fill", zoom: 1, panX: 0, panY: 0 })}>Fill screen</Button>
+                <Button variant={composition.fit === "fit" ? "secondary" : "outline"} size="sm" disabled={!asset} aria-pressed={composition.fit === "fit"} onClick={() => updateComposition({ fit: "fit", zoom: 1, panX: 0, panY: 0 })}>Fit image</Button>
               </div>
             </section>
 
