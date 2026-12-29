@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
-import { HelpCircle, Magnet, Pause, Play, Redo2, Scissors, Trash2, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { Keyboard, Magnet, Maximize2, MousePointer2, MoveLeft, PanelLeftClose, PanelRightClose, Pause, Play, Redo2, Scissors, Split, Trash2, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { positionedClips, splitTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
+import { TimelineTool } from "./timeline-tool";
 
 function clock(time: number) {
   const seconds = Math.max(0, time);
@@ -282,36 +283,73 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
   const step = duration / (zoom >= 4 ? 20 : zoom >= 2 ? 10 : 5);
 
   return <section className="min-w-0 border-t bg-card" aria-label="Recording timeline">
-    <div className="flex h-11 items-center justify-between gap-2 px-3 sm:px-5">
-      <div className="flex items-center gap-2">
-      <Button size="sm" variant="outline" onClick={togglePlay} disabled={disabled}>{playing ? <Pause /> : <Play />}{playing ? "Pause" : "Play"}</Button>
-      <span className="min-w-28 text-xs tabular-nums text-muted-foreground">{clock(position)} / {clock(duration)}</span>
-      <Button size="icon-sm" variant="ghost" aria-label={muted ? "Unmute preview" : "Mute preview"} onClick={() => { const next = !muted; setMuted(next); if (videoRef.current) videoRef.current.muted = next; }}>{muted ? <VolumeX /> : <Volume2 />}</Button>
+    <div className="flex min-w-0 items-center gap-2 border-b bg-muted/20 px-3 py-1 sm:px-5">
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <TimelineTool label={playing ? "Pause" : "Play"} description="Play or pause the edited recording. Shortcut: Space.">
+          <Button size="icon-sm" variant="ghost" aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} disabled={disabled}>{playing ? <Pause /> : <Play />}</Button>
+        </TimelineTool>
+        <span className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">{clock(position)} / {clock(duration)}</span>
+        <TimelineTool label={muted ? "Unmute preview" : "Mute preview"} description="Turn preview audio on or off. This does not change the exported audio.">
+          <Button size="icon-sm" variant="ghost" aria-label={muted ? "Unmute preview" : "Mute preview"} onClick={() => { const next = !muted; setMuted(next); if (videoRef.current) videoRef.current.muted = next; }}>{muted ? <VolumeX /> : <Volume2 />}</Button>
+        </TimelineTool>
+        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />
+        <TimelineTool label="Select" description="Select and move clips, or drag their edges to trim them. Shortcut: V.">
+          <Button size="icon-sm" variant={!razor ? "secondary" : "ghost"} aria-label="Select tool" aria-pressed={!razor} onClick={() => setRazor(false)}><MousePointer2 /></Button>
+        </TimelineTool>
+        <TimelineTool label="Razor" description="Click a clip where you want to cut it. Shortcut: C.">
+          <Button size="icon-sm" variant={razor ? "secondary" : "ghost"} aria-label="Razor tool" aria-pressed={razor} onClick={() => setRazor(true)}><Scissors /></Button>
+        </TimelineTool>
+        <TimelineTool label="Split at playhead" description="Split the clip under the playhead into two clips. Shortcut: S.">
+          <Button size="icon-sm" variant="ghost" aria-label="Split at playhead" disabled={disabled} onClick={() => split(position)}><Split /></Button>
+        </TimelineTool>
+        <TimelineTool label="Delete clip" description="Remove the selected clip and leave an empty space. Shortcut: Delete or Backspace.">
+          <Button size="icon-sm" variant="ghost" aria-label="Delete selected clip" disabled={disabled || !selected} onClick={remove}><Trash2 /></Button>
+        </TimelineTool>
+        <TimelineTool label="Undo" description="Undo the last timeline edit. Shortcut: Control or Command plus Z.">
+          <Button size="icon-sm" variant="ghost" aria-label="Undo" disabled={disabled || !past.length} onClick={undo}><Undo2 /></Button>
+        </TimelineTool>
+        <TimelineTool label="Redo" description="Restore an edit you have undone. Shortcut: Control or Command plus Shift and Z.">
+          <Button size="icon-sm" variant="ghost" aria-label="Redo" disabled={disabled || !future.length} onClick={redo}><Redo2 /></Button>
+        </TimelineTool>
+        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />
+        <TimelineTool label="Snap" description="Make clip edges snap together as you move or trim them. Click to turn snapping on or off.">
+          <Button size="icon-sm" variant={snap ? "secondary" : "ghost"} aria-label="Toggle snapping" aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet /></Button>
+        </TimelineTool>
+        <TimelineTool label="Join left" description="Move the selected clip left to close the gap before it.">
+          <Button size="icon-sm" variant="ghost" aria-label="Join selected clip left" disabled={disabled || !selected} onClick={joinLeft}><MoveLeft /></Button>
+        </TimelineTool>
+        <TimelineTool label="Trim start" description="Trim the start of the selected clip to the playhead.">
+          <Button size="icon-sm" variant="ghost" aria-label="Trim clip start to playhead" disabled={disabled || !selected} onClick={() => trimToPlayhead("start")}><PanelLeftClose /></Button>
+        </TimelineTool>
+        <TimelineTool label="Trim end" description="Trim the end of the selected clip to the playhead.">
+          <Button size="icon-sm" variant="ghost" aria-label="Trim clip end to playhead" disabled={disabled || !selected} onClick={() => trimToPlayhead("end")}><PanelRightClose /></Button>
+        </TimelineTool>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <TimelineTool label="Zoom out" description="Show more of the timeline at once.">
+            <Button size="icon-sm" variant="ghost" aria-label="Zoom out timeline" onClick={() => setZoom(Math.max(1, zoom / 2))}><ZoomOut /></Button>
+          </TimelineTool>
+          <span className="w-7 text-center text-xs tabular-nums">{zoom}&times;</span>
+          <TimelineTool label="Zoom in" description="Expand the timeline to make more precise edits.">
+            <Button size="icon-sm" variant="ghost" aria-label="Zoom in timeline" onClick={() => setZoom(Math.min(8, zoom * 2))}><ZoomIn /></Button>
+          </TimelineTool>
+          <TimelineTool label="Fit timeline" description="Fit the whole timeline in the available width.">
+            <Button size="icon-sm" variant="ghost" aria-label="Fit timeline" onClick={() => setZoom(1)}><Maximize2 /></Button>
+          </TimelineTool>
+        </div>
       </div>
-      <Popover open={help} onOpenChange={setHelp}>
-        <PopoverTrigger className={buttonVariants({ variant: "ghost", size: "sm" })}><HelpCircle /> <span className="hidden sm:inline">Keyboard shortcuts</span><span className="sr-only sm:hidden">Keyboard shortcuts</span></PopoverTrigger>
-        <PopoverContent side="top" align="end" className="space-y-3 text-xs">
-          <h3 className="text-sm font-semibold">Keyboard shortcuts</h3>
-          <div className="grid gap-2"><p><kbd>Space</kbd> Play / pause</p><p><kbd>V</kbd> Select · <kbd>C</kbd> Razor</p><p><kbd>S</kbd> Split at playhead</p><p><kbd>Delete</kbd> Remove selected clip</p><p><kbd>←</kbd> / <kbd>→</kbd> Move playhead</p><p><kbd>Ctrl/⌘ Z</kbd> Undo · <kbd>Ctrl/⌘ Shift Z</kbd> Redo</p></div>
-        </PopoverContent>
-      </Popover>
+      <div className="shrink-0 border-l pl-2">
+        <TimelineTool label="Shortcuts" description="Show the keyboard shortcuts for playback and timeline editing.">
+          <Popover open={help} onOpenChange={setHelp}>
+            <PopoverTrigger className={buttonVariants({ variant: "ghost", size: "sm" })}><Keyboard /> Shortcuts</PopoverTrigger>
+            <PopoverContent side="top" align="end" className="space-y-3 text-xs">
+              <h3 className="text-sm font-semibold">Keyboard shortcuts</h3>
+              <div className="grid gap-2"><p><kbd>Space</kbd> Play / pause</p><p><kbd>V</kbd> Select; <kbd>C</kbd> Razor</p><p><kbd>S</kbd> Split at playhead</p><p><kbd>Delete</kbd> Remove selected clip</p><p><kbd>Left</kbd> / <kbd>Right</kbd> Move playhead</p><p><kbd>Ctrl/Command Z</kbd> Undo; <kbd>Ctrl/Command Shift Z</kbd> Redo</p></div>
+            </PopoverContent>
+          </Popover>
+        </TimelineTool>
+      </div>
     </div>
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2 overflow-x-auto border-y bg-muted/20 px-3 py-1 sm:px-5">
-        <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" variant={!razor ? "secondary" : "ghost"} aria-pressed={!razor} onClick={() => setRazor(false)}>Select</Button>
-          <Button size="sm" variant={razor ? "secondary" : "ghost"} aria-pressed={razor} onClick={() => setRazor(true)}><Scissors /> Razor</Button>
-          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => split(position)}>Split</Button>
-          <Button size="icon-sm" variant="ghost" aria-label="Delete selected clip" disabled={disabled || !selected} onClick={remove}><Trash2 /></Button>
-          <Button size="icon-sm" variant="ghost" aria-label="Undo" disabled={disabled || !past.length} onClick={undo}><Undo2 /></Button>
-          <Button size="icon-sm" variant="ghost" aria-label="Redo" disabled={disabled || !future.length} onClick={redo}><Redo2 /></Button>
-          <Button size="sm" variant={snap ? "secondary" : "ghost"} aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet /> Snap</Button>
-          <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={joinLeft}>Join left</Button>
-          <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={() => trimToPlayhead("start")}>Trim start</Button>
-          <Button size="sm" variant="ghost" disabled={disabled || !selected} onClick={() => trimToPlayhead("end")}>Trim end</Button>
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1"><Button size="icon-sm" variant="ghost" aria-label="Zoom out timeline" onClick={() => setZoom(Math.max(1, zoom / 2))}><ZoomOut /></Button><span className="w-8 text-center text-xs tabular-nums">{zoom}×</span><Button size="icon-sm" variant="ghost" aria-label="Zoom in timeline" onClick={() => setZoom(Math.min(8, zoom * 2))}><ZoomIn /></Button><Button size="sm" variant="ghost" onClick={() => setZoom(1)}>Fit</Button></div>
-      </div>
       <div className="overflow-x-auto px-3 pb-2 sm:px-5">
         <div ref={laneRef} className="relative min-w-[520px] select-none" style={{ width: `${zoom * 100}%` }}>
           <div className="relative h-8 touch-none border-b" onPointerDown={beginScrub} onPointerMove={moveScrub} onPointerUp={() => { scrub.current = false; }} onPointerCancel={() => { scrub.current = false; }} aria-label="Drag to move the playhead">
