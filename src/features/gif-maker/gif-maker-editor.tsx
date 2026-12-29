@@ -526,7 +526,6 @@ export function GifMakerEditor() {
     if (!canCreate || busy) return;
     setError(null);
     setNotice(null);
-    setGenerated(null);
     setBusy(true);
     setProgress(null);
     setStatus("Preparing frames…");
@@ -561,10 +560,11 @@ export function GifMakerEditor() {
         height: dimensions.height,
         totalFrames: frameCount,
         loop: settings.loop,
+        signal: controller.signal,
         onProgress: (completed, total) => setProgress(Math.round((completed / total) * 100)),
       });
       active.session = session;
-      setStatus("Creating GIF…");
+      setStatus("Processing and encoding frames…");
 
       if (mode === "video" && video && exportVideo) {
         for (let index = 0; index < frameCount; index += 1) {
@@ -583,7 +583,10 @@ export function GifMakerEditor() {
       }
 
       if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
+      setProgress(null);
+      setStatus("Finalizing GIF…");
       const blob = await session.finish();
+      if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
       if (blob.size === 0) throw new Error("The GIF could not be created. Try different settings or smaller source files.");
       const url = URL.createObjectURL(blob);
       setGenerated({ url, size: blob.size, dimensions, frames: frameCount });
@@ -595,7 +598,7 @@ export function GifMakerEditor() {
         setNotice("GIF creation cancelled. Your source and settings are still here.");
         setStatus("GIF creation cancelled.");
       } else {
-        setError(createAbortMessage(exportError));
+        setError(`${createAbortMessage(exportError)} Your edit is still here; adjust the settings and try again.`);
         setStatus("GIF creation failed.");
       }
     } finally {
@@ -604,7 +607,7 @@ export function GifMakerEditor() {
         exportVideo.removeAttribute("src");
         exportVideo.load();
       }
-      if (controller.signal.aborted) session?.cancel();
+      session?.cancel();
       if (activeExport.current === active) activeExport.current = null;
       setBusy(false);
       setProgress(null);

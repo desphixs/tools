@@ -11,9 +11,11 @@ export function createGifEncoderSession(options: {
   height: number;
   totalFrames: number;
   loop: boolean;
+  signal: AbortSignal;
   onProgress: (completed: number, total: number) => void;
 }): Promise<GifEncoderSession> {
   return new Promise((resolve, reject) => {
+    if (options.signal.aborted) return reject(new DOMException("GIF creation cancelled.", "AbortError"));
     const worker = new Worker(new URL("./gif-encoder.worker.ts", import.meta.url), { type: "module" });
     let ready = false;
     let closed = false;
@@ -25,15 +27,20 @@ export function createGifEncoderSession(options: {
     const terminate = () => {
       if (closed) return;
       closed = true;
+      options.signal.removeEventListener("abort", onAbort);
       worker.terminate();
     };
 
     const fail = (error: Error) => {
+      if (closed) return;
       if (!ready) reject(error);
       frameReject?.(error);
       finishReject?.(error);
       terminate();
     };
+
+    const onAbort = () => fail(new DOMException("GIF creation cancelled.", "AbortError"));
+    options.signal.addEventListener("abort", onAbort, { once: true });
 
     worker.onerror = (event) => fail(new Error(event.message || "The GIF encoder could not start."));
     worker.onmessage = (event: MessageEvent<EncoderResponse>) => {
