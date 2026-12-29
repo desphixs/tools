@@ -45,8 +45,8 @@ Deliver the work in the order below, using small, coherent commits. Keep the exi
 
 ## 6. Export and final verification
 
-- [ ] Add named social and print-oriented size presets, custom dimensions, and a final preview with output dimensions. Clearly communicate pixel limits; where print sizing is offered, show the dimensions and resolution used rather than implying a guaranteed print quality.
-- [ ] Add JPEG quality control and a useful estimated file size, identifying it as an estimate until encoding completes. Retain PNG and JPEG, explain the effect of transparency when exporting JPEG, and handle encoding or memory failures with actionable guidance.
-- [ ] Warn about empty cells before exporting and let users continue or return to editing. Confirm that the final preview and output reflect the selected crop, background, shapes, opacity, and canvas size without selection outlines or guides.
+- [x] Add named social and print size presets, custom dimensions, and an export preview showing output dimensions. Explain the pixel limits and that print presets use dimensions calculated at 300 ppi without promising resolution metadata.
+- [x] Add JPEG quality control, a rough file size estimate while encoding, and the actual size when encoding finishes. Support PNG and JPEG, explain JPEG's white transparency matte, and report encoding failures with corrective guidance.
+- [x] Warn about empty cells in the export dialog and let users download or return to editing. The final preview uses the same encoded blob as the download, without editor selection or guides. Visual verification is covered below.
 - [ ] Run focused automated checks for domain rules, migration, storage cleanup, and export behavior where appropriate. Perform end-to-end manual checks for the full journey: upload, arrange, edit, save, reload, reopen, and export; include keyboard-only use, touch and narrow screens, light and dark themes, failure states, and undo/redo.
 - [ ] Run the repository's relevant lint and type checks and resolve regressions. Review performance with many large images within supported limits, verify that the interface remains usable, and document any remaining limitations before considering the work complete.
