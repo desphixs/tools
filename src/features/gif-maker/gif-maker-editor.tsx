@@ -30,6 +30,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_FRAMES,
+  MAX_FRAME_DURATION,
   MAX_IMAGE_PIXELS,
   MAX_OUTPUT_DIMENSION,
   MAX_SEQUENCE_PIXELS,
@@ -75,6 +76,7 @@ type ImageFrame = {
   width: number;
   height: number;
   image: HTMLImageElement;
+  duration: number;
 };
 
 type GeneratedGif = { url: string; size: number; dimensions: Dimensions; frames: number };
@@ -108,6 +110,17 @@ function safeFileBase(name: string) {
   return base || "gif-maker";
 }
 
+function FrameDurationInput({ value, label, disabled, onChange }: { value: number; label: string; disabled: boolean; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  return <Input aria-label={label} type="number" min={MIN_FRAME_DURATION} max={MAX_FRAME_DURATION} step={10} value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} onBlur={() => {
+    const parsed = Number(draft);
+    const next = draft.trim() && Number.isFinite(parsed) ? Math.round(Math.max(MIN_FRAME_DURATION, Math.min(MAX_FRAME_DURATION, parsed)) / 10) * 10 : value;
+    setDraft(String(next));
+    onChange(next);
+  }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className="h-9 w-24" />;
+}
+
 function SortableImageFrameRow({
   image,
   index,
@@ -117,6 +130,8 @@ function SortableImageFrameRow({
   onDuplicate,
   onRemove,
   canDuplicate,
+  sharedDuration,
+  onDurationChange,
 }: {
   image: ImageFrame;
   index: number;
@@ -126,6 +141,8 @@ function SortableImageFrameRow({
   onDuplicate: () => void;
   onRemove: () => void;
   canDuplicate: boolean;
+  sharedDuration: number;
+  onDurationChange: (duration: number) => void;
 }) {
   const { ref: setSortableRef, handleRef: setHandleRef, isDragging } = useSortable({ id: image.id, index, disabled });
 
@@ -143,6 +160,10 @@ function SortableImageFrameRow({
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-medium">{index + 1}. {image.file.name}</p>
         <p className="text-[11px] text-muted-foreground">{image.width} × {image.height}</p>
+      </div>
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <FrameDurationInput value={image.duration} label={`Duration in milliseconds for frame ${index + 1}`} disabled={disabled} onChange={onDurationChange} />
+        <span>ms{image.duration !== sharedDuration ? " · custom" : ""}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Button
@@ -323,7 +344,7 @@ export function GifMakerEditor() {
         if (totalPixels > MAX_SEQUENCE_PIXELS) {
           throw new Error("These images contain too many pixels to process together. Choose fewer or smaller images.");
         }
-        nextImages.push({ id: crypto.randomUUID(), file, url, width: loaded.width, height: loaded.height, image: loaded.image });
+        nextImages.push({ id: crypto.randomUUID(), file, url, width: loaded.width, height: loaded.height, image: loaded.image, duration: settings.frameDuration });
       }
       const previous = images;
       clearGenerated();
@@ -339,7 +360,7 @@ export function GifMakerEditor() {
     } finally {
       setPreparingSources(false);
     }
-  }, [clearGenerated, images, releaseUrl, trackUrl]);
+  }, [clearGenerated, images, releaseUrl, settings.frameDuration, trackUrl]);
 
   const handleDrop = useCallback((event: React.DragEvent<HTMLElement>) => {
     event.preventDefault();
@@ -403,6 +424,19 @@ export function GifMakerEditor() {
     setError(null);
     setNotice(`Removed frame ${index + 1}.`);
   }, [clearGenerated, images, releaseUrl]);
+
+  const setImageDuration = useCallback((id: string, duration: number) => {
+    setImages((current) => current.map((frame) => frame.id === id ? { ...frame, duration } : frame));
+    clearGenerated();
+    setError(null);
+  }, [clearGenerated]);
+
+  const applyDurationToAll = useCallback(() => {
+    setImages((current) => current.map((frame) => ({ ...frame, duration: settings.frameDuration })));
+    clearGenerated();
+    setError(null);
+    setNotice(`Set all frames to ${settings.frameDuration} ms.`);
+  }, [clearGenerated, settings.frameDuration]);
 
   const moveImage = useCallback((index: number, target: number) => {
     const image = images[index];
@@ -543,7 +577,7 @@ export function GifMakerEditor() {
         for (const image of images) {
           if (controller.signal.aborted) throw new DOMException("The operation was cancelled.", "AbortError");
           drawMediaFrame(context, image.image, { width: image.width, height: image.height }, settings);
-          await session.addFrame(context.getImageData(0, 0, dimensions.width, dimensions.height).data, settings.frameDuration);
+          await session.addFrame(context.getImageData(0, 0, dimensions.width, dimensions.height).data, image.duration);
         }
       }
 
@@ -684,7 +718,7 @@ export function GifMakerEditor() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     {mode === "video" && video && <><span>{formatDuration(video.duration)} source</span><span aria-hidden="true">·</span><span>Clip {formatTime(clipEnd - clipStart)}</span></>}
-                    {mode === "images" && images.length > 0 && <><span>Frame {selectedFrame + 1} of {images.length}</span><span aria-hidden="true">·</span><span>{(images.length * settings.frameDuration / 1000).toFixed(1)}s total</span></>}
+                    {mode === "images" && images.length > 0 && <><span>Frame {selectedFrame + 1} of {images.length}</span><span aria-hidden="true">·</span><span>{(images.reduce((total, frame) => total + frame.duration, 0) / 1000).toFixed(2)}s total</span></>}
                     {!video && mode === "video" && <span>MP4 or WebM · up to 10 seconds per GIF</span>}
                     {!images.length && mode === "images" && <span>2–30 images · one shared frame duration</span>}
                   </div>
@@ -799,18 +833,21 @@ export function GifMakerEditor() {
                                 onDuplicate={() => duplicateImage(index)}
                                 onRemove={() => removeImage(index)}
                                 canDuplicate={canDuplicateImage(image)}
+                                sharedDuration={settings.frameDuration}
+                                onDurationChange={(duration) => setImageDuration(image.id, duration)}
                               />
                             ))}
                           </div>
                         </DragDropProvider>
                         <p className="text-xs text-muted-foreground">Drag a frame or choose its position. The sequence can contain up to {MAX_IMAGE_FRAMES} frames; file size and pixel limits also apply.</p>
-                        <Field label="Duration per image" hint={`${settings.frameDuration} ms`}>
+                        <Field label="Shared duration" hint={`${settings.frameDuration} ms`}>
                           <div className="flex items-center gap-3">
-                            <input aria-label="Duration per image" type="range" min={MIN_FRAME_DURATION} max={2_000} step={50} value={settings.frameDuration} onChange={(event) => updateSettings({ frameDuration: Number(event.target.value) })} className={rangeClassName} disabled={busy} />
-                            <Input aria-label="Duration per image in milliseconds" type="number" min={MIN_FRAME_DURATION} max={2_000} step={50} value={settings.frameDuration} onChange={(event) => updateSettings({ frameDuration: Math.max(MIN_FRAME_DURATION, Math.min(2_000, Number(event.target.value) || MIN_FRAME_DURATION)) })} className="w-24 shrink-0" disabled={busy} />
+                            <input aria-label="Shared duration" type="range" min={MIN_FRAME_DURATION} max={MAX_FRAME_DURATION} step={10} value={settings.frameDuration} onChange={(event) => updateSettings({ frameDuration: Number(event.target.value) })} className={rangeClassName} disabled={busy || preparingSources} />
+                            <FrameDurationInput label="Shared duration in milliseconds" value={settings.frameDuration} onChange={(duration) => updateSettings({ frameDuration: duration })} disabled={busy || preparingSources} />
                           </div>
                         </Field>
-                        <p className="text-xs text-muted-foreground">Each image stays on screen for the same amount of time.</p>
+                        <Button type="button" variant="outline" size="sm" onClick={applyDurationToAll} disabled={busy || preparingSources}>Apply to all frames</Button>
+                        <p className="text-xs text-muted-foreground">New frames use the shared duration. Apply it to all frames or set each frame separately.</p>
                       </div>
                     )}
                   </TabsContent>
