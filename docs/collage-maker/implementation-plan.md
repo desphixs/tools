@@ -30,10 +30,10 @@ Deliver the work in the order below, using small, coherent commits. Keep the exi
 
 ## 4. Canvas editing and cropping
 
-- [ ] Add visible, consistent selection and resize handles, aspect-ratio locking, alignment guides, and snapping to canvas edges, centers, and other cells. Make snap feedback understandable, avoid unwanted jumps, and allow precise positioning without snapping.
-- [ ] Make crop mode discoverable through a visible action and double-click or equivalent gesture. Provide clear entry and exit, image zoom and position controls, and a reset crop action. Ensure cropping and resizing work correctly for rotated and differently shaped cells.
-- [ ] Provide an obvious canvas action for swapping photos, backed by the tray or cell list as a non-drag alternative. Maintain predictable selection and undo behavior.
-- [ ] Preserve keyboard nudging and numeric position, size, rotation, and crop controls. Verify pointer, touch, keyboard, non-drag operations, zoom levels, overlapping cells, canvas edges, and small screens. Check that preview and export render the same composition without editor guides.
+- [x] Add a consistent selection outline and resize handle for every cell shape, proportion locking, and alignment guides for snapping to canvas and cell edges and centers. Snapping can be turned off or temporarily bypassed with Alt; numeric controls and keyboard nudging remain available for precise placement.
+- [x] Provide crop mode through the toolbar and double-click, with visible exit actions, Escape, zoom and position controls, and an undoable reset. Pointer crop and resize calculations use the cell's rotation and resize around the opposite corner.
+- [x] Add a canvas **Swap photos** action that selects a second cell, with cancellation and undo. The Cells panel retains a non-dragging swap control, and the photo tray remains available for placing photos.
+- [x] Retain keyboard nudging and numeric position, size, rotation, and crop controls. Render guides and selection handles as editing overlays, omitted from preview and export. Pointer, touch, keyboard, non-drag, zoom, overlapping-cell, canvas-edge, mobile, and preview/export verification is deferred to section 6; this checkbox records implementation, not a test result.
 
 ## 5. Local saving, recovery, and project portability
 
