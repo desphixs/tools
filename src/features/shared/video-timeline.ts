@@ -10,6 +10,19 @@ export function positionedClips(clips: VideoClip[]) {
   });
 }
 
+/** Remove empty timeline space at either end while retaining gaps between clips. */
+export function trimOuterTimelineGaps(clips: VideoClip[]): VideoClip[] {
+  const positioned = positionedClips(clips);
+  if (!positioned.length) return [];
+  const start = positioned[0].at;
+  return positioned.map((clip) => ({
+    id: clip.id,
+    start: clip.start,
+    end: clip.end,
+    at: Math.max(0, clip.at - start),
+  }));
+}
+
 export function isVideoTimeline(value: unknown): value is VideoClip[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 500) return false;
   const ids = new Set<string>();

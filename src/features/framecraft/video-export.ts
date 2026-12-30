@@ -1,6 +1,6 @@
 import { ALL_FORMATS, AudioSample, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, VideoSample, WebMOutputFormat } from "mediabunny";
 import type { Composition } from "./model";
-import { isVideoTimeline, positionedClips, sliceTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
+import { isVideoTimeline, positionedClips, sliceTimeline, timelineDuration, trimOuterTimelineGaps, type VideoClip } from "@/features/shared/video-timeline";
 import { createCompositionRenderCache, renderComposition, type CompositionRenderCache, type LoadedImage } from "./render";
 
 /** Process decoded frames with their original timestamps instead of recording playback in real time. */
@@ -21,7 +21,7 @@ export async function exportStyledVideo(options: {
   }
   if (options.signal.aborted) throw new Error("Video export cancelled.");
   if (options.clips && !isVideoTimeline(options.clips)) throw new Error("The video timeline is invalid.");
-  const selectedClips = options.clips ? sliceTimeline(options.clips, options.startTime ?? 0, options.endTime ?? timelineDuration(options.clips)) : undefined;
+  const selectedClips = options.clips ? trimOuterTimelineGaps(sliceTimeline(options.clips, options.startTime ?? 0, options.endTime ?? timelineDuration(options.clips))) : undefined;
   if (selectedClips && !selectedClips.length) throw new Error("The selected video range is empty.");
   const spans = selectedClips ? positionedClips(selectedClips) : undefined;
   const outputDuration = selectedClips ? timelineDuration(selectedClips) : 0;
