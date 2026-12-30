@@ -5,7 +5,7 @@ import { Keyboard, Magnet, Maximize2, MousePointer2, MoveLeft, PanelLeftClose, P
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { positionedClips, splitTimeline, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
+import { positionedClips, splitTimeline, timelineDuration, trimOuterTimelineGaps, type VideoClip } from "@/features/shared/video-timeline";
 import { TimelineTool } from "./timeline-tool";
 
 function clock(time: number) {
@@ -23,7 +23,7 @@ type Props = {
   disabled: boolean;
 };
 
-type Drag = { id: string; kind: "move" | "left" | "right"; x: number; original: ReturnType<typeof positionedClips>; changed: boolean };
+type Drag = { id: string; kind: "move" | "left" | "right"; x: number; original: ReturnType<typeof positionedClips>; latest: ReturnType<typeof positionedClips>; duration: number; changed: boolean };
 const MIN_CLIP = 0.05;
 
 export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChange, onGapChange, disabled }: Props) {
@@ -98,7 +98,10 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     const value = Math.max(0, Math.min(duration, time));
     positionRef.current = value;
     setPosition(value);
-    const clip = positionedClips(clips).find((item) => value >= item.at && value < item.at + item.end - item.start);
+    const positioned = positionedClips(clips);
+    const last = positioned.at(-1);
+    const clip = positioned.find((item) => value >= item.at && value < item.at + item.end - item.start) ??
+      (last && value === duration && Math.abs(last.at + last.end - last.start - duration) < 0.00001 ? last : undefined);
     const video = videoRef.current;
     onGapChange(!clip);
     if (video) {
@@ -119,6 +122,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     const tick = (now: number) => {
       const value = Math.min(duration, positionRef.current + (now - previous) / 1000);
       previous = now;
+      if (value >= duration) { seek(duration, true); return; }
       positionRef.current = value;
       setPosition(value);
       const clip = positionedClips(clips).find((item) => value >= item.at && value < item.at + item.end - item.start);
@@ -132,18 +136,25 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
           if (video.paused) void video.play().catch(() => setPlaying(false));
         }
       }
-      if (value >= duration) { video?.pause(); setPlaying(false); }
-      else frame = requestAnimationFrame(tick);
+      frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(frame); videoRef.current?.pause(); };
-  }, [playing, clips, duration, onGapChange, videoRef]);
+  }, [playing, clips, duration, onGapChange, seek, videoRef]);
 
+  const commitClips = (next: VideoClip[]) => {
+    const firstPosition = positionedClips(next)[0]?.at ?? 0;
+    if (firstPosition !== 0) {
+      positionRef.current = Math.max(0, positionRef.current - firstPosition);
+      setPosition(positionRef.current);
+    }
+    onChange(trimOuterTimelineGaps(next));
+  };
   const apply = (next: VideoClip[]) => {
     if (next === clips) return;
     setPast((history) => [...history.slice(-49), clips]);
     setFuture([]);
-    onChange(next);
+    commitClips(next);
   };
   const undo = () => {
     const previous = past.at(-1);
@@ -158,9 +169,10 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
   const remove = () => {
     if (!selected) return;
     if (clips.length === 1) { setMessage("Keep at least one clip in the recording."); return; }
-    const next = items.filter((clip) => clip.id !== selected).map((clip) => ({ ...clip, timelineEnd: duration }));
+    const index = items.findIndex((clip) => clip.id === selected);
+    const next = items.filter((clip) => clip.id !== selected);
     setPlaying(false); videoRef.current?.pause(); apply(next); setSelected("");
-    setMessage("Clip removed. The empty space remains.");
+    setMessage(index > 0 && index < items.length - 1 ? "Clip removed. The gap between clips remains." : "Clip removed.");
   };
   const split = (time: number) => {
     const next = splitTimeline(clips, time);
@@ -233,21 +245,22 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     if (disabled) return;
     if (razor && kind === "move") { split(timeAt(event.clientX)); return; }
     setPlaying(false); videoRef.current?.pause(); setSelected(id);
-    drag.current = { id, kind, x: event.clientX, original: items, changed: false };
+    drag.current = { id, kind, x: event.clientX, original: items, latest: items, duration, changed: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const moveDrag = (event: PointerEvent<HTMLElement>) => {
     const state = drag.current, width = laneRef.current?.clientWidth;
     if (!state || !width) return;
-    const next = state.original.map((clip) => ({ ...clip, timelineEnd: duration }));
+    const next = state.original.map((clip) => ({ ...clip, timelineEnd: state.duration }));
     const index = next.findIndex((clip) => clip.id === state.id);
     const clip = next[index];
     const prev = next[index - 1], following = next[index + 1];
-    const previousEnd = prev ? prev.at + prev.end - prev.start : 0;
-    const nextStart = following ? following.at : duration;
     const original = state.original[index];
-    let delta = (event.clientX - state.x) / width * duration;
-    const threshold = duration / width * 9;
+    const previousEnd = prev ? prev.at + prev.end - prev.start : state.kind === "left" ? -original.start : 0;
+    const sourceEnd = following ? following.start : videoRef.current?.duration ?? original.end;
+    const nextStart = following ? following.at : state.kind === "right" ? original.at + sourceEnd - original.start : state.duration;
+    let delta = (event.clientX - state.x) / width * state.duration;
+    const threshold = state.duration / width * 9;
     if (state.kind === "move") {
       let at = Math.max(previousEnd, Math.min(nextStart - (clip.end - clip.start), original.at + delta));
       if (snap && Math.abs(at - previousEnd) < threshold) at = previousEnd;
@@ -264,19 +277,14 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       clip.end = original.end + delta;
     }
     state.changed = true;
+    state.latest = next;
     onChange(next);
   };
   const endDrag = () => {
     const state = drag.current;
     if (state?.changed) {
       setPast((history) => [...history.slice(-49), state.original]); setFuture([]);
-      const lastBefore = state.original.at(-1);
-      const lastAfter = items.at(-1);
-      if (state.kind === "move" && lastBefore?.id === state.id && lastAfter?.id === state.id &&
-        Math.abs(lastBefore.at + lastBefore.end - lastBefore.start - duration) < 0.001 && lastAfter.at < lastBefore.at) {
-        const newEnd = lastAfter.at + lastAfter.end - lastAfter.start;
-        onChange(items.map((clip) => ({ ...clip, timelineEnd: newEnd })));
-      }
+      commitClips(state.latest);
     }
     drag.current = null;
   };
