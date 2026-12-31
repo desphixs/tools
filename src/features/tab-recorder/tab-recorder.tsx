@@ -10,11 +10,14 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToolBrandMark } from "@/components/tool-brand-mark";
 import { createAssetId, framecraftStorage } from "@/features/framecraft/storage";
-import { downloadBlob, loadVideo, MAX_VIDEO_BYTES, recorderMimeType } from "@/features/framecraft/video";
+import { downloadBlob, loadVideo, MAX_VIDEO_BYTES, recorderMimeType, type RecordingFormat } from "@/features/framecraft/video";
 import { exportStyledVideo } from "@/features/framecraft/video-export";
 import { cropComposition, fullSourceCrop, HANDOFF_KEY, type RecordingCrop } from "@/features/framecraft/recording-crop";
 import { isUncutTimeline, positionedClips, timelineDuration, type VideoClip } from "@/features/shared/video-timeline";
 import { RecordingTimeline } from "./components/recording-timeline";
+import { RecordingChunks } from "./recording-chunks";
+import { convertRecordingFormat } from "./recording-format";
+import { chooseRecordingDestination, type RecordingDestination } from "./recording-destination";
 
 const presets: Record<string, [number, number]> = { "1440 × 900": [1440, 900], "1920 × 1080": [1920, 1080], "1080 × 1920": [1080, 1920], "1080 × 1080": [1080, 1080] };
 const bitrates: Record<string, number> = { high: 8000000, medium: 4000000, low: 2000000 };
@@ -25,12 +28,13 @@ export function TabRecorder() {
   const resultVideoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
+  const chunksRef = useRef<RecordingChunks | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [recording, setRecording] = useState(false);
+  const [preparingRecording, setPreparingRecording] = useState(false);
   const [result, setResult] = useState<Blob | null>(null);
+  const [sourceDuration, setSourceDuration] = useState<number | null>(null);
   const [clips, setClips] = useState<VideoClip[]>([]);
   const [inGap, setInGap] = useState(false);
   const [resultUrl, setResultUrl] = useState("");
@@ -42,6 +46,7 @@ export function TabRecorder() {
   const [audio, setAudio] = useState(false);
   const [hasAudio, setHasAudio] = useState(false);
   const [quality, setQuality] = useState("high");
+  const [format, setFormat] = useState<RecordingFormat>("mp4");
   const [preset, setPreset] = useState("1440 × 900");
   const [crop, setCrop] = useState<RecordingCrop>({ width: 1440, height: 900, x: 50, y: 50 });
   const [sourceSize, setSourceSize] = useState<{ width: number; height: number } | null>(null);
@@ -62,9 +67,14 @@ export function TabRecorder() {
   useEffect(() => () => { if (resultUrl) URL.revokeObjectURL(resultUrl); }, [resultUrl]);
   useEffect(() => () => {
     abortRef.current?.abort();
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
+  useEffect(() => {
+    if (!recording && !preparingRecording) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [recording, preparingRecording]);
 
   const chooseSource = async () => {
     setError(""); setNotice("");
@@ -74,7 +84,7 @@ export function TabRecorder() {
       const settings = chosen.getVideoTracks()[0].getSettings();
       setSourceSize(settings.width && settings.height ? { width: settings.width, height: settings.height } : null);
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = chosen; setStream(chosen); setResult(null); setResultUrl(""); setClips([]); setHasAudio(chosen.getAudioTracks().length > 0); setInGap(false);
+      streamRef.current = chosen; setStream(chosen); setResult(null); setSourceDuration(null); setResultUrl(""); setClips([]); setHasAudio(chosen.getAudioTracks().length > 0); setInGap(false);
       chosen.getVideoTracks()[0].addEventListener("ended", () => {
         if (recorderRef.current?.state === "recording") recorderRef.current.stop();
         chosen.getTracks().forEach((track) => track.stop());
@@ -84,48 +94,119 @@ export function TabRecorder() {
     } catch (cause) { if (!(cause instanceof DOMException && cause.name === "NotAllowedError")) setError(cause instanceof Error ? cause.message : "Could not share that screen or window."); }
   };
 
-  const start = () => {
-    if (!streamRef.current || !validSize) return;
-    const mimeType = recorderMimeType();
+  const start = async () => {
+    const chosen = streamRef.current;
+    if (!chosen || !validSize || preparingRecording) return;
+    const mimeType = recorderMimeType(format);
     if (!mimeType) { setError("This browser has no supported video encoder."); return; }
+    setPreparingRecording(true);
+    let chunks: RecordingChunks | null = null;
     try {
-      chunksRef.current = [];
-      const recorder = new MediaRecorder(streamRef.current, { mimeType, videoBitsPerSecond: bitrates[quality], audioBitsPerSecond: 128000 });
+      chunks = await RecordingChunks.create(() => {
+        setError("Recording stopped because browser storage is full or too slow. You can download the portion captured so far.");
+        if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      });
+      if (streamRef.current !== chosen || chosen.getVideoTracks()[0]?.readyState !== "live") {
+        await chunks.discard();
+        return;
+      }
+      chunksRef.current = chunks;
+      if (!chunks.diskBacked) setNotice("Browser storage is unavailable. This recording will use memory and may stop if memory runs out.");
+      const recorder = new MediaRecorder(chosen, { mimeType, videoBitsPerSecond: bitrates[quality], audioBitsPerSecond: 128000 });
       recorderRef.current = recorder;
-      recorder.ondataavailable = (event) => { if (event.data.size) chunksRef.current.push(event.data); };
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks?.append(event.data); };
       recorder.onerror = () => setError("Recording failed. Try again with a lower quality.");
-      recorder.onstop = () => {
-        if (timerRef.current !== null) clearTimeout(timerRef.current);
+      recorder.onstop = async () => {
+        setPreparingRecording(true);
         const type = recorder.mimeType.startsWith("video/mp4") ? "video/mp4" : "video/webm";
-        const blob = new Blob(chunksRef.current, { type });
-        if (blob.size) { setResult(blob); setResultUrl(URL.createObjectURL(blob)); } else setError("No video was recorded. Try again.");
         streamRef.current?.getTracks().forEach((track) => track.stop());
         streamRef.current = null; recorderRef.current = null; setStream(null); setRecording(false);
+        let collected = false;
+        try {
+          const blob = await chunks!.finish(type);
+          collected = true;
+          if (blob.size) {
+            setResult(blob); setResultUrl(URL.createObjectURL(blob));
+            try {
+              const source = await loadVideo(blob);
+              URL.revokeObjectURL(source.url);
+              if (Number.isFinite(source.duration) && source.duration > 0) {
+                setSourceDuration(source.duration);
+                setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: source.duration }]);
+              }
+            } catch {
+              setNotice("The recording is available to download, but its preview could not be prepared.");
+            }
+          } else setError("No video was recorded. Try again.");
+        } catch {
+          setError("Could not read the captured recording from browser storage.");
+        } finally {
+          if (collected) await chunks!.discard().catch(() => undefined);
+          if (chunksRef.current === chunks) chunksRef.current = null;
+          setPreparingRecording(false);
+        }
       };
-      recorder.start(); setRecording(true); setError("");
-      timerRef.current = window.setTimeout(() => { if (recorder.state === "recording") { setNotice("Recording stopped at the five-minute limit."); recorder.stop(); } }, 5 * 60 * 1000);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start recording."); }
+      recorder.start(5000); setRecording(true); setError("");
+    } catch (cause) {
+      await chunks?.discard().catch(() => undefined);
+      chunksRef.current = null;
+      recorderRef.current = null;
+      setError(cause instanceof Error ? cause.message : "Could not start recording.");
+    } finally {
+      setPreparingRecording(false);
+    }
   };
 
   const download = async () => {
     if (!result || !validSize) return;
     setBusy(true); setProgress(0); setError(""); const controller = new AbortController(); abortRef.current = controller;
+    let destination: RecordingDestination | null = null;
+    let saved = false;
+    const abortDestination = () => { if (destination) void destination.abort().catch(() => undefined); };
     try {
+      if (result.size > MAX_VIDEO_BYTES) {
+        destination = await chooseRecordingDestination(format);
+        controller.signal.addEventListener("abort", abortDestination, { once: true });
+        if (controller.signal.aborted) throw new Error("Video export cancelled.");
+      }
       const source = await loadVideo(result);
       URL.revokeObjectURL(source.url);
       const outputCrop = fullSource ? fullSourceCrop(source.width, source.height) : crop;
       if ((fullSource || (source.width === outputCrop.width && source.height === outputCrop.height)) && (!clips.length || isUncutTimeline(clips, source.duration))) {
-        downloadBlob(result, `screen-recording-${source.width}x${source.height}.${result.type.includes("mp4") ? "mp4" : "webm"}`);
+        const sourceFormat = result.type.includes("mp4") ? "mp4" : "webm";
+        if (destination) {
+          if (sourceFormat === format) await destination.writeOriginal(result);
+          else await convertRecordingFormat(result, format, controller.signal, (value) => setProgress(Math.round(value * 100)), destination.target, bitrates[quality]);
+          if (controller.signal.aborted) throw new Error("Video export cancelled.");
+          await destination.close(); saved = true;
+        } else {
+          const blob = sourceFormat === format ? result : await convertRecordingFormat(result, format, controller.signal, (value) => setProgress(Math.round(value * 100)), undefined, bitrates[quality]);
+          if (!blob) throw new Error("Could not finish preparing the video.");
+          downloadBlob(blob, `screen-recording-${source.width}x${source.height}.${format}`);
+        }
         setNotice("Recording downloaded.");
         return;
       }
       const id = "recording";
       const composition = cropComposition(id, source.width, source.height, outputCrop, false);
-      const blob = await exportStyledVideo({ blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], clips: clips.length && !isUncutTimeline(clips, source.duration) ? clips : undefined, signal: controller.signal, onProgress: (value) => setProgress(Math.round(value * 100)) });
-      downloadBlob(blob, `screen-recording-${outputCrop.width}x${outputCrop.height}.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+      const options = { blob: result, assetId: id, composition, images: new Map(), bitsPerSecond: bitrates[quality], clips: clips.length && !isUncutTimeline(clips, source.duration) ? clips : undefined, outputFormat: format, signal: controller.signal, onProgress: (value: number) => setProgress(Math.round(value * 100)) };
+      if (destination) {
+        await exportStyledVideo({ ...options, outputTarget: destination.target });
+        if (controller.signal.aborted) throw new Error("Video export cancelled.");
+        await destination.close(); saved = true;
+      } else {
+        const blob = await exportStyledVideo(options);
+        downloadBlob(blob, `screen-recording-${outputCrop.width}x${outputCrop.height}.${format}`);
+      }
       setNotice("Recording downloaded.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the recording."); }
-    finally { abortRef.current = null; setBusy(false); }
+    } catch (cause) {
+      if (controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError")) setNotice("Download cancelled.");
+      else setError(cause instanceof Error ? cause.message : "Could not prepare the recording.");
+    } finally {
+      controller.signal.removeEventListener("abort", abortDestination);
+      if (destination && !saved) await destination.abort().catch(() => undefined);
+      abortRef.current = null; setBusy(false);
+    }
   };
 
   const openInFramecraft = async () => {
@@ -187,20 +268,21 @@ export function TabRecorder() {
             <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label htmlFor="width">Width (px)</Label><Input id="width" type="number" min={200} max={3840} step={2} value={fullSource && !sourceSize ? "" : activeCrop.width} disabled={recording || busy || fullSource} onChange={(event) => { setPreset("Custom"); setCrop({ ...crop, width: Number(event.target.value) }); }} /></div><div className="space-y-2"><Label htmlFor="height">Height (px)</Label><Input id="height" type="number" min={200} max={3840} step={2} value={fullSource && !sourceSize ? "" : activeCrop.height} disabled={recording || busy || fullSource} onChange={(event) => { setPreset("Custom"); setCrop({ ...crop, height: Number(event.target.value) }); }} /></div></div>
             {!validSize && <p className="text-xs text-destructive">Use even dimensions from 200 to 3840 pixels, up to 8.3 megapixels.</p>}
             <p className="text-xs leading-5 text-muted-foreground">{fullSource ? "Keeps the entire selected source visible. Edited exports may be scaled to fit." : "Size and crop are applied after recording."}</p>
-            <div className="space-y-2"><Label htmlFor="quality">Quality</Label><select id="quality" value={quality} disabled={recording || busy} onChange={(event) => setQuality(event.target.value)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
+            <div className="space-y-2"><Label htmlFor="format">Download format</Label><select id="format" value={format} disabled={recording || preparingRecording || busy} onChange={(event) => setFormat(event.target.value as RecordingFormat)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option></select><p className="text-xs text-muted-foreground">Some formats are prepared after recording.</p></div>
+            <div className="space-y-2"><Label htmlFor="quality">Quality</Label><select id="quality" value={quality} disabled={recording || preparingRecording || busy} onChange={(event) => setQuality(event.target.value)} className="h-9 w-full rounded-[var(--radius-control)] border bg-background px-3 text-sm"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
             <div className="space-y-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audio} disabled={Boolean(stream) || recording || busy} onChange={(event) => setAudio(event.target.checked)} /> Include shared audio</label><p className="text-xs text-muted-foreground">Availability depends on the source, browser, and operating system.</p></div>
             {!fullSource && <div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Crop position</h3><label className="block text-xs">Horizontal<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.x} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, x: Number(event.target.value) })} /></label><label className="block text-xs">Vertical<input className="mt-2 w-full accent-primary" type="range" min="0" max="100" value={crop.y} disabled={recording || busy} onChange={(event) => setCrop({ ...crop, y: Number(event.target.value) })} /></label></div>}
           </PopoverContent>
         </Popover>
-        {!stream && !recording && <Button size="sm" variant={result ? "outline" : "default"} onClick={() => void chooseSource()} disabled={busy}>{result ? "New recording" : "Choose what to record"}</Button>}
-        {stream && !recording && <Button size="sm" onClick={start} disabled={!validSize}><Circle /> Start recording</Button>}
+        {!stream && !recording && <Button size="sm" variant={result ? "outline" : "default"} onClick={() => void chooseSource()} disabled={busy || preparingRecording}>{result ? "New recording" : "Choose what to record"}</Button>}
+        {stream && !recording && <Button size="sm" onClick={() => void start()} disabled={!validSize || preparingRecording}><Circle /> Start recording</Button>}
         {recording && <Button size="sm" variant="destructive" onClick={() => recorderRef.current?.stop()}><Square /> Stop recording</Button>}
         {result && <>
           <Popover open={downloadMenuOpen} onOpenChange={setDownloadMenuOpen}>
             <PopoverTrigger disabled={busy} className={buttonVariants({ variant: "outline", size: "sm" })}><Download /> Download <ChevronDown /></PopoverTrigger>
             <PopoverContent align="end" className="w-52 space-y-1 p-1">
               <Button className="w-full justify-start" size="sm" variant="ghost" onClick={() => { setDownloadMenuOpen(false); void download(); }} disabled={busy || !validSize}>Download recording</Button>
-              <Button className="w-full justify-start" size="sm" variant="ghost" onClick={() => { setDownloadMenuOpen(false); downloadBlob(result, "screen-original." + (result.type.includes("mp4") ? "mp4" : "webm")); }} disabled={busy}>Download original</Button>
+              <Button className="w-full justify-start" size="sm" variant="ghost" onClick={() => { setDownloadMenuOpen(false); downloadBlob(result, "screen-original." + (result.type.includes("mp4") ? "mp4" : "webm")); }} disabled={busy}>Download original ({result.type.includes("mp4") ? "MP4" : "WebM"})</Button>
             </PopoverContent>
           </Popover>
           <Button size="sm" onClick={() => void openInFramecraft()} disabled={busy || !validSize}>Style in Media Styler</Button>
@@ -208,16 +290,16 @@ export function TabRecorder() {
         {busy && <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()}>Cancel</Button>}
       </div>
     </header>
-    {(error || notice || busy || recording || (resultUrl && clips.length === 0)) && <div role={error ? "alert" : "status"} className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">
-      {error || (busy ? "Preparing video: " + progress + "%." : recording ? "Recording. Maximum length: five minutes." : notice || "This recording cannot be trimmed until its duration is available. You can still download the original.")}
+    {(error || notice || busy || preparingRecording || recording || (resultUrl && clips.length === 0)) && <div role={error ? "alert" : "status"} className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">
+      {error || (busy ? "Preparing video: " + progress + "%." : preparingRecording ? "Preparing recording..." : recording ? notice || "Recording. Available time depends on your device and browser storage." : notice || "This recording cannot be trimmed until its duration is available. You can still download the original.")}
     </div>}
     <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 items-center justify-center bg-muted/20 p-3 sm:p-5" style={{ containerType: "size" }}>
         {stream || resultUrl ? <div className="relative max-h-full max-w-full overflow-hidden rounded-[var(--radius-control)] bg-black" style={{ aspectRatio: validSize ? activeCrop.width + " / " + activeCrop.height : "16 / 9", width: "min(100%, calc(100cqh * " + (validSize ? activeCrop.width / activeCrop.height : 16 / 9) + "))" }}>
-          {stream ? <video ref={previewRef} autoPlay muted playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%" }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} onDurationChange={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); }} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%", visibility: inGap ? "hidden" : "visible" }} />}
-        </div> : <div className="space-y-3 text-center"><p className="text-sm text-muted-foreground">Choose a screen, window, or tab to start.</p><Button size="sm" variant="outline" onClick={() => void chooseSource()} disabled={busy}>Choose what to record</Button></div>}
+          {stream ? <video ref={previewRef} autoPlay muted playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%" }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} onDurationChange={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) { setSourceDuration(duration); setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); } }} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%", visibility: inGap ? "hidden" : "visible" }} />}
+        </div> : <div className="space-y-3 text-center"><p className="text-sm text-muted-foreground">Choose a screen, window, or tab to start.</p><Button size="sm" variant="outline" onClick={() => void chooseSource()} disabled={busy || preparingRecording}>Choose what to record</Button></div>}
       </div>
-      {result && resultUrl && clips.length > 0 && <div className="shrink-0"><RecordingTimeline key={resultUrl} videoRef={resultVideoRef} recording={result} hasAudio={hasAudio} clips={clips} onChange={setClips} onGapChange={setInGap} disabled={busy} /></div>}
+      {result && resultUrl && clips.length > 0 && <div className="shrink-0"><RecordingTimeline key={resultUrl} videoRef={resultVideoRef} recording={result} sourceDuration={sourceDuration} hasAudio={hasAudio} clips={clips} onChange={setClips} onGapChange={setInGap} disabled={busy || preparingRecording} /></div>}
     </main>
   </div>;
 }

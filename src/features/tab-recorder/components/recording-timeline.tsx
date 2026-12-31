@@ -16,6 +16,7 @@ function clock(time: number) {
 type Props = {
   videoRef: RefObject<HTMLVideoElement | null>;
   recording: Blob;
+  sourceDuration: number | null;
   hasAudio: boolean;
   clips: VideoClip[];
   onChange: (clips: VideoClip[]) => void;
@@ -26,7 +27,7 @@ type Props = {
 type Drag = { id: string; kind: "move" | "left" | "right"; x: number; original: ReturnType<typeof positionedClips>; latest: ReturnType<typeof positionedClips>; duration: number; changed: boolean };
 const MIN_CLIP = 0.05;
 
-export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChange, onGapChange, disabled }: Props) {
+export function RecordingTimeline({ videoRef, recording, sourceDuration, hasAudio, clips, onChange, onGapChange, disabled }: Props) {
   const [position, setPosition] = useState(0);
   const positionRef = useRef(0);
   const [playing, setPlaying] = useState(false);
@@ -55,15 +56,15 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     video.muted = true;
     video.src = url;
     const generate = async () => {
-      const sourceDuration = videoRef.current?.duration;
-      if (!sourceDuration || !Number.isFinite(sourceDuration)) return;
+      const length = sourceDuration ?? videoRef.current?.duration;
+      if (!length || !Number.isFinite(length)) return;
       const canvas = document.createElement("canvas");
       canvas.width = 120; canvas.height = 68;
       const context = canvas.getContext("2d");
       if (!context) return;
       const frames: string[] = [];
       for (let index = 0; index < 12 && !cancelled; index++) {
-        const time = Math.min(sourceDuration - 0.01, (index + 0.5) * sourceDuration / 12);
+        const time = Math.min(length - 0.01, (index + 0.5) * length / 12);
         await new Promise<void>((resolve) => {
           const done = () => resolve();
           video.addEventListener("seeked", done, { once: true });
@@ -77,7 +78,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       if (!cancelled) setThumbnails(frames);
     };
     void generate().catch(() => undefined);
-    if (hasAudio && typeof AudioContext !== "undefined") {
+    if (hasAudio && recording.size <= 80 * 1024 * 1024 && typeof AudioContext !== "undefined") {
       const audioContext = new AudioContext();
       void recording.arrayBuffer().then((buffer) => audioContext.decodeAudioData(buffer)).then((buffer) => {
         const channel = buffer.getChannelData(0);
@@ -92,7 +93,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       }).catch(() => undefined).finally(() => { void audioContext.close(); });
     }
     return () => { cancelled = true; video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url); };
-  }, [recording, hasAudio, videoRef]);
+  }, [recording, sourceDuration, hasAudio, videoRef]);
 
   const seek = useCallback((time: number, pause = false) => {
     const value = Math.max(0, Math.min(duration, time));
@@ -117,6 +118,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
 
   useEffect(() => {
     if (!playing) return;
+    const playbackVideo = videoRef.current;
     let frame = 0;
     let previous = performance.now();
     const tick = (now: number) => {
@@ -139,7 +141,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(frame); videoRef.current?.pause(); };
+    return () => { cancelAnimationFrame(frame); playbackVideo?.pause(); };
   }, [playing, clips, duration, onGapChange, seek, videoRef]);
 
   const commitClips = (next: VideoClip[]) => {
@@ -257,7 +259,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
     const prev = next[index - 1], following = next[index + 1];
     const original = state.original[index];
     const previousEnd = prev ? prev.at + prev.end - prev.start : state.kind === "left" ? -original.start : 0;
-    const sourceEnd = following ? following.start : videoRef.current?.duration ?? original.end;
+    const sourceEnd = following ? following.start : sourceDuration ?? videoRef.current?.duration ?? original.end;
     const nextStart = following ? following.at : state.kind === "right" ? original.at + sourceEnd - original.start : state.duration;
     let delta = (event.clientX - state.x) / width * state.duration;
     const threshold = state.duration / width * 9;
@@ -272,8 +274,8 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       if (snap && Math.abs(original.at + delta - previousEnd) < threshold) delta = Math.max(sourceLimit, previousEnd - original.at);
       clip.at = original.at + delta; clip.start = original.start + delta;
     } else {
-      delta = Math.max(MIN_CLIP - (original.end - original.start), Math.min((following ? following.start : videoRef.current?.duration ?? original.end) - original.end, nextStart - (original.at + original.end - original.start), delta));
-      if (snap && Math.abs(original.at + original.end - original.start + delta - nextStart) < threshold) delta = Math.min((following ? following.start : videoRef.current?.duration ?? original.end) - original.end, nextStart - (original.at + original.end - original.start));
+      delta = Math.max(MIN_CLIP - (original.end - original.start), Math.min(sourceEnd - original.end, nextStart - (original.at + original.end - original.start), delta));
+      if (snap && Math.abs(original.at + original.end - original.start + delta - nextStart) < threshold) delta = Math.min(sourceEnd - original.end, nextStart - (original.at + original.end - original.start));
       clip.end = original.end + delta;
     }
     state.changed = true;
@@ -366,9 +368,9 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
           <div className="relative mt-2 h-16 rounded bg-muted">
             {items.map((clip, index) => <div key={clip.id} role="button" tabIndex={0} aria-label={`Clip ${index + 1}, ${clock(clip.end - clip.start)} long`} aria-pressed={selected === clip.id} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setSelected(clip.id); } }} onPointerDown={(event) => startDrag(event, clip.id, "move")} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} style={{ left: `${clip.at / duration * 100}%`, width: `${(clip.end - clip.start) / duration * 100}%` }} className={`absolute inset-y-0 touch-none overflow-hidden rounded border bg-primary/15 px-3 py-2 text-xs text-foreground ${selected === clip.id ? "border-primary ring-2 ring-inset ring-primary" : "border-primary/30"} ${razor ? "cursor-crosshair" : "cursor-grab"}`}>
               <span className="pointer-events-none absolute inset-0 flex overflow-hidden opacity-40">{thumbnails.length > 0 && Array.from({ length: 6 }, (_, frame) => {
-                const sourceDuration = videoRef.current?.duration || clip.end;
+                const length = sourceDuration ?? clips.at(-1)?.end ?? clip.end;
                 const time = clip.start + (frame + 0.5) / 6 * (clip.end - clip.start);
-                return <span key={frame} className="h-full min-w-0 flex-1 bg-cover bg-center" style={{ backgroundImage: `url("${thumbnails[Math.min(thumbnails.length - 1, Math.floor(time / sourceDuration * thumbnails.length))]}")` }} />;
+                return <span key={frame} className="h-full min-w-0 flex-1 bg-cover bg-center" style={{ backgroundImage: `url("${thumbnails[Math.min(thumbnails.length - 1, Math.floor(time / length * thumbnails.length))]}")` }} />;
               })}</span>
               <span className="pointer-events-none relative rounded bg-background/80 px-1 whitespace-nowrap font-medium">Clip {index + 1}</span>
               {!razor && <><span aria-hidden="true" onPointerDown={(event) => startDrag(event, clip.id, "left")} onPointerMove={moveDrag} onPointerUp={(event) => { event.stopPropagation(); endDrag(); }} onPointerCancel={endDrag} className="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-primary/30" /><span aria-hidden="true" onPointerDown={(event) => startDrag(event, clip.id, "right")} onPointerMove={moveDrag} onPointerUp={(event) => { event.stopPropagation(); endDrag(); }} onPointerCancel={endDrag} className="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-primary/30" /></>}
@@ -377,9 +379,9 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
           {hasAudio && <div className="relative mt-1 h-7 rounded bg-muted" aria-label="Linked audio">
             {items.map((clip) => <div key={clip.id} className="absolute inset-y-0 overflow-hidden rounded border border-primary/20 bg-primary/10" style={{ left: `${clip.at / duration * 100}%`, width: `${(clip.end - clip.start) / duration * 100}%` }}>
               {waveform.length > 0 && <svg viewBox="0 0 100 20" preserveAspectRatio="none" className="size-full text-primary/60" aria-hidden="true">{Array.from({ length: 50 }, (_, i) => {
-                const sourceDuration = videoRef.current?.duration || clip.end;
+                const length = sourceDuration ?? clips.at(-1)?.end ?? clip.end;
                 const time = clip.start + i / 50 * (clip.end - clip.start);
-                const peak = waveform[Math.min(waveform.length - 1, Math.floor(time / sourceDuration * waveform.length))] || 0;
+                const peak = waveform[Math.min(waveform.length - 1, Math.floor(time / length * waveform.length))] || 0;
                 return <line key={i} x1={i * 2 + 1} x2={i * 2 + 1} y1={10 - peak * 9} y2={10 + peak * 9} stroke="currentColor" strokeWidth="1" />;
               })}</svg>}
             </div>)}

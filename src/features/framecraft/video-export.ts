@@ -1,10 +1,11 @@
-import { ALL_FORMATS, AudioSample, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, VideoSample, WebMOutputFormat } from "mediabunny";
+import { ALL_FORMATS, AudioSample, BlobSource, BufferTarget, Conversion, Input, MkvOutputFormat, Mp4OutputFormat, Output, VideoSample, WebMOutputFormat, type Target } from "mediabunny";
 import type { Composition } from "./model";
 import { isVideoTimeline, positionedClips, sliceTimeline, timelineDuration, trimOuterTimelineGaps, type VideoClip } from "@/features/shared/video-timeline";
 import { createCompositionRenderCache, renderComposition, type CompositionRenderCache, type LoadedImage } from "./render";
+import type { RecordingFormat } from "./video";
 
 /** Process decoded frames with their original timestamps instead of recording playback in real time. */
-export async function exportStyledVideo(options: {
+type VideoExportOptions = {
   blob: Blob;
   assetId: string;
   composition: Composition;
@@ -13,9 +14,15 @@ export async function exportStyledVideo(options: {
   startTime?: number;
   endTime?: number;
   clips?: VideoClip[];
+  outputFormat?: RecordingFormat;
+  outputTarget?: Target;
   signal: AbortSignal;
   onProgress?: (progress: number) => void;
-}): Promise<Blob> {
+};
+
+export function exportStyledVideo(options: VideoExportOptions & { outputTarget: Target }): Promise<void>;
+export function exportStyledVideo(options: VideoExportOptions & { outputTarget?: undefined }): Promise<Blob>;
+export async function exportStyledVideo(options: VideoExportOptions): Promise<Blob | void> {
   if (typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
     throw new Error("Video export is unavailable in this browser. Try a current version of Chrome or Edge.");
   }
@@ -26,9 +33,10 @@ export async function exportStyledVideo(options: {
   const spans = selectedClips ? positionedClips(selectedClips) : undefined;
   const outputDuration = selectedClips ? timelineDuration(selectedClips) : 0;
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(options.blob) });
-  const isMp4 = options.blob.type.startsWith("video/mp4");
-  const target = new BufferTarget();
-  const output = new Output({ format: isMp4 ? new Mp4OutputFormat() : new WebMOutputFormat(), target });
+  const format = options.outputFormat ?? (options.blob.type.startsWith("video/mp4") ? "mp4" : "webm");
+  const bufferTarget = options.outputTarget ? null : new BufferTarget();
+  const target = options.outputTarget ?? bufferTarget!;
+  const output = new Output({ format: format === "mp4" ? new Mp4OutputFormat() : format === "mkv" ? new MkvOutputFormat() : new WebMOutputFormat(), target });
   let conversion: Conversion | undefined;
   const abort = () => { void conversion?.cancel(); };
   options.signal.addEventListener("abort", abort, { once: true });
@@ -52,6 +60,7 @@ export async function exportStyledVideo(options: {
       tracks: "primary",
       trim: spans ? { start: 0 } : { ...(options.startTime !== undefined ? { start: options.startTime } : {}), ...(options.endTime !== undefined ? { end: options.endTime } : {}) },
       video: {
+        ...(format === "mp4" ? { codec: "avc" as const } : {}),
         bitrate: options.bitsPerSecond,
         processedWidth: options.composition.canvas.width,
         processedHeight: options.composition.canvas.height,
@@ -101,6 +110,7 @@ export async function exportStyledVideo(options: {
         },
       },
       ...(spans ? { audio: {
+        ...(format === "mp4" ? { codec: "aac" as const } : {}),
         forceTranscode: true,
         process(sample: AudioSample) {
           if (options.signal.aborted) throw new Error("Video export cancelled.");
@@ -131,15 +141,16 @@ export async function exportStyledVideo(options: {
           }
           return kept.length ? kept : null;
         },
-      } } : {}),
+      } } : format === "mp4" ? { audio: { codec: "aac" as const } } : {}),
     });
     if (!conversion.isValid || !conversion.utilizedTracks.includes(videoTrack)) throw new Error("This browser cannot process this video. Try another MP4 or WebM file.");
     if (audioTrack && !conversion.utilizedTracks.includes(audioTrack)) throw new Error("This browser cannot preserve the video's audio. Try another browser or video format.");
     if (options.signal.aborted) { await conversion.cancel(); throw new Error("Video export cancelled."); }
     conversion.onProgress = options.onProgress;
     await conversion.execute();
-    if (!target.buffer) throw new Error("The browser could not finish the video.");
-    return new Blob([target.buffer], { type: isMp4 ? "video/mp4" : "video/webm" });
+    if (!bufferTarget) return;
+    if (!bufferTarget.buffer) throw new Error("The browser could not finish the video.");
+    return new Blob([bufferTarget.buffer], { type: format === "mp4" ? "video/mp4" : format === "mkv" ? "video/x-matroska" : "video/webm" });
   } catch (cause) {
     if (options.signal.aborted) throw new Error("Video export cancelled.");
     throw cause;
