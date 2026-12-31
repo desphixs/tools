@@ -77,7 +77,7 @@ export function RecordingTimeline({ videoRef, recording, hasAudio, clips, onChan
       if (!cancelled) setThumbnails(frames);
     };
     void generate().catch(() => undefined);
-    if (hasAudio && typeof AudioContext !== "undefined") {
+    if (hasAudio && recording.size <= 80 * 1024 * 1024 && typeof AudioContext !== "undefined") {
       const audioContext = new AudioContext();
       void recording.arrayBuffer().then((buffer) => audioContext.decodeAudioData(buffer)).then((buffer) => {
         const channel = buffer.getChannelData(0);
