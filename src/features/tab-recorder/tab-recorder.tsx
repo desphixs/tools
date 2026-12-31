@@ -176,11 +176,11 @@ export function TabRecorder() {
         const sourceFormat = result.type.includes("mp4") ? "mp4" : "webm";
         if (destination) {
           if (sourceFormat === format) await destination.writeOriginal(result);
-          else await convertRecordingFormat(result, format, controller.signal, (value) => setProgress(Math.round(value * 100)), destination.target);
+          else await convertRecordingFormat(result, format, controller.signal, (value) => setProgress(Math.round(value * 100)), destination.target, bitrates[quality]);
           if (controller.signal.aborted) throw new Error("Video export cancelled.");
           await destination.close(); saved = true;
         } else {
-          const blob = sourceFormat === format ? result : await convertRecordingFormat(result, format, controller.signal, (value) => setProgress(Math.round(value * 100)));
+          const blob = sourceFormat === format ? result : await convertRecordingFormat(result, format, controller.signal, (value) => setProgress(Math.round(value * 100)), undefined, bitrates[quality]);
           if (!blob) throw new Error("Could not finish preparing the video.");
           downloadBlob(blob, `screen-recording-${source.width}x${source.height}.${format}`);
         }

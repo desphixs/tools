@@ -1,3 +1,5 @@
+import { ALL_FORMATS, BlobSource, Input } from "mediabunny";
+
 export const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
 export const VIDEO_TYPES = ["video/webm", "video/mp4"];
 
@@ -16,7 +18,6 @@ export async function loadVideo(blob: Blob): Promise<{ video: HTMLVideoElement; 
     if (!video.videoWidth || !video.videoHeight) throw new Error("This video has no readable dimensions.");
     let duration = video.duration;
     if (!Number.isFinite(duration) || duration <= 0) {
-      const { ALL_FORMATS, BlobSource, Input } = await import("mediabunny");
       const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
       try {
         const track = await input.getPrimaryVideoTrack();

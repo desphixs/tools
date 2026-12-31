@@ -60,6 +60,7 @@ export async function exportStyledVideo(options: VideoExportOptions): Promise<Bl
       tracks: "primary",
       trim: spans ? { start: 0 } : { ...(options.startTime !== undefined ? { start: options.startTime } : {}), ...(options.endTime !== undefined ? { end: options.endTime } : {}) },
       video: {
+        ...(format === "mp4" ? { codec: "avc" as const } : {}),
         bitrate: options.bitsPerSecond,
         processedWidth: options.composition.canvas.width,
         processedHeight: options.composition.canvas.height,
@@ -109,6 +110,7 @@ export async function exportStyledVideo(options: VideoExportOptions): Promise<Bl
         },
       },
       ...(spans ? { audio: {
+        ...(format === "mp4" ? { codec: "aac" as const } : {}),
         forceTranscode: true,
         process(sample: AudioSample) {
           if (options.signal.aborted) throw new Error("Video export cancelled.");
@@ -139,7 +141,7 @@ export async function exportStyledVideo(options: VideoExportOptions): Promise<Bl
           }
           return kept.length ? kept : null;
         },
-      } } : {}),
+      } } : format === "mp4" ? { audio: { codec: "aac" as const } } : {}),
     });
     if (!conversion.isValid || !conversion.utilizedTracks.includes(videoTrack)) throw new Error("This browser cannot process this video. Try another MP4 or WebM file.");
     if (audioTrack && !conversion.utilizedTracks.includes(audioTrack)) throw new Error("This browser cannot preserve the video's audio. Try another browser or video format.");

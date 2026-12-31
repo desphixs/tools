@@ -8,6 +8,7 @@ export async function convertRecordingFormat(
   signal: AbortSignal,
   onProgress?: (value: number) => void,
   outputTarget?: Target,
+  bitsPerSecond?: number,
 ): Promise<Blob | undefined> {
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
   const bufferTarget = outputTarget ? null : new BufferTarget();
@@ -20,7 +21,10 @@ export async function convertRecordingFormat(
     if (signal.aborted) throw new Error("Video export cancelled.");
     const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
     if (!video) throw new Error("The recording has no supported video track.");
-    conversion = await Conversion.init({ input, output, tracks: "primary" });
+    conversion = await Conversion.init({
+      input, output, tracks: "primary",
+      ...(format === "mp4" ? { video: { codec: "avc", ...(bitsPerSecond ? { bitrate: bitsPerSecond } : {}) }, audio: { codec: "aac" } } : {}),
+    });
     if (!conversion.isValid || !conversion.utilizedTracks.includes(video) || (audio && !conversion.utilizedTracks.includes(audio))) {
       throw new Error(`This browser cannot export this recording as ${format.toUpperCase()} with its audio. Try WebM or another browser.`);
     }
