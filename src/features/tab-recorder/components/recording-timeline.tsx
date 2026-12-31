@@ -118,6 +118,7 @@ export function RecordingTimeline({ videoRef, recording, sourceDuration, hasAudi
 
   useEffect(() => {
     if (!playing) return;
+    const playbackVideo = videoRef.current;
     let frame = 0;
     let previous = performance.now();
     const tick = (now: number) => {
@@ -140,7 +141,7 @@ export function RecordingTimeline({ videoRef, recording, sourceDuration, hasAudi
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(frame); videoRef.current?.pause(); };
+    return () => { cancelAnimationFrame(frame); playbackVideo?.pause(); };
   }, [playing, clips, duration, onGapChange, seek, videoRef]);
 
   const commitClips = (next: VideoClip[]) => {
@@ -367,7 +368,7 @@ export function RecordingTimeline({ videoRef, recording, sourceDuration, hasAudi
           <div className="relative mt-2 h-16 rounded bg-muted">
             {items.map((clip, index) => <div key={clip.id} role="button" tabIndex={0} aria-label={`Clip ${index + 1}, ${clock(clip.end - clip.start)} long`} aria-pressed={selected === clip.id} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setSelected(clip.id); } }} onPointerDown={(event) => startDrag(event, clip.id, "move")} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} style={{ left: `${clip.at / duration * 100}%`, width: `${(clip.end - clip.start) / duration * 100}%` }} className={`absolute inset-y-0 touch-none overflow-hidden rounded border bg-primary/15 px-3 py-2 text-xs text-foreground ${selected === clip.id ? "border-primary ring-2 ring-inset ring-primary" : "border-primary/30"} ${razor ? "cursor-crosshair" : "cursor-grab"}`}>
               <span className="pointer-events-none absolute inset-0 flex overflow-hidden opacity-40">{thumbnails.length > 0 && Array.from({ length: 6 }, (_, frame) => {
-                const length = sourceDuration ?? (Number.isFinite(videoRef.current?.duration) ? videoRef.current!.duration : clip.end);
+                const length = sourceDuration ?? clips.at(-1)?.end ?? clip.end;
                 const time = clip.start + (frame + 0.5) / 6 * (clip.end - clip.start);
                 return <span key={frame} className="h-full min-w-0 flex-1 bg-cover bg-center" style={{ backgroundImage: `url("${thumbnails[Math.min(thumbnails.length - 1, Math.floor(time / length * thumbnails.length))]}")` }} />;
               })}</span>
@@ -378,7 +379,7 @@ export function RecordingTimeline({ videoRef, recording, sourceDuration, hasAudi
           {hasAudio && <div className="relative mt-1 h-7 rounded bg-muted" aria-label="Linked audio">
             {items.map((clip) => <div key={clip.id} className="absolute inset-y-0 overflow-hidden rounded border border-primary/20 bg-primary/10" style={{ left: `${clip.at / duration * 100}%`, width: `${(clip.end - clip.start) / duration * 100}%` }}>
               {waveform.length > 0 && <svg viewBox="0 0 100 20" preserveAspectRatio="none" className="size-full text-primary/60" aria-hidden="true">{Array.from({ length: 50 }, (_, i) => {
-                const length = sourceDuration ?? (Number.isFinite(videoRef.current?.duration) ? videoRef.current!.duration : clip.end);
+                const length = sourceDuration ?? clips.at(-1)?.end ?? clip.end;
                 const time = clip.start + i / 50 * (clip.end - clip.start);
                 const peak = waveform[Math.min(waveform.length - 1, Math.floor(time / length * waveform.length))] || 0;
                 return <line key={i} x1={i * 2 + 1} x2={i * 2 + 1} y1={10 - peak * 9} y2={10 + peak * 9} stroke="currentColor" strokeWidth="1" />;
