@@ -14,7 +14,18 @@ export async function loadVideo(blob: Blob): Promise<{ video: HTMLVideoElement; 
       video.onerror = () => { clearTimeout(timer); reject(new Error("This video cannot be decoded by your browser.")); };
     });
     if (!video.videoWidth || !video.videoHeight) throw new Error("This video has no readable dimensions.");
-    return { video, url, width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+    let duration = video.duration;
+    if (!Number.isFinite(duration) || duration <= 0) {
+      const { ALL_FORMATS, BlobSource, Input } = await import("mediabunny");
+      const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
+      try {
+        const track = await input.getPrimaryVideoTrack();
+        if (track) duration = await track.computeDuration();
+      } finally {
+        input.dispose();
+      }
+    }
+    return { video, url, width: video.videoWidth, height: video.videoHeight, duration };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;

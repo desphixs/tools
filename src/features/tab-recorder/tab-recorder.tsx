@@ -34,6 +34,7 @@ export function TabRecorder() {
   const [recording, setRecording] = useState(false);
   const [preparingRecording, setPreparingRecording] = useState(false);
   const [result, setResult] = useState<Blob | null>(null);
+  const [sourceDuration, setSourceDuration] = useState<number | null>(null);
   const [clips, setClips] = useState<VideoClip[]>([]);
   const [inGap, setInGap] = useState(false);
   const [resultUrl, setResultUrl] = useState("");
@@ -68,6 +69,12 @@ export function TabRecorder() {
     abortRef.current?.abort();
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
+  useEffect(() => {
+    if (!recording && !preparingRecording) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [recording, preparingRecording]);
 
   const chooseSource = async () => {
     setError(""); setNotice("");
@@ -77,7 +84,7 @@ export function TabRecorder() {
       const settings = chosen.getVideoTracks()[0].getSettings();
       setSourceSize(settings.width && settings.height ? { width: settings.width, height: settings.height } : null);
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = chosen; setStream(chosen); setResult(null); setResultUrl(""); setClips([]); setHasAudio(chosen.getAudioTracks().length > 0); setInGap(false);
+      streamRef.current = chosen; setStream(chosen); setResult(null); setSourceDuration(null); setResultUrl(""); setClips([]); setHasAudio(chosen.getAudioTracks().length > 0); setInGap(false);
       chosen.getVideoTracks()[0].addEventListener("ended", () => {
         if (recorderRef.current?.state === "recording") recorderRef.current.stop();
         chosen.getTracks().forEach((track) => track.stop());
@@ -118,7 +125,19 @@ export function TabRecorder() {
         try {
           const blob = await chunks!.finish(type);
           collected = true;
-          if (blob.size) { setResult(blob); setResultUrl(URL.createObjectURL(blob)); } else setError("No video was recorded. Try again.");
+          if (blob.size) {
+            setResult(blob); setResultUrl(URL.createObjectURL(blob));
+            try {
+              const source = await loadVideo(blob);
+              URL.revokeObjectURL(source.url);
+              if (Number.isFinite(source.duration) && source.duration > 0) {
+                setSourceDuration(source.duration);
+                setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: source.duration }]);
+              }
+            } catch {
+              setNotice("The recording is available to download, but its preview could not be prepared.");
+            }
+          } else setError("No video was recorded. Try again.");
         } catch {
           setError("Could not read the captured recording from browser storage.");
         } finally {
@@ -277,10 +296,10 @@ export function TabRecorder() {
     <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 items-center justify-center bg-muted/20 p-3 sm:p-5" style={{ containerType: "size" }}>
         {stream || resultUrl ? <div className="relative max-h-full max-w-full overflow-hidden rounded-[var(--radius-control)] bg-black" style={{ aspectRatio: validSize ? activeCrop.width + " / " + activeCrop.height : "16 / 9", width: "min(100%, calc(100cqh * " + (validSize ? activeCrop.width / activeCrop.height : 16 / 9) + "))" }}>
-          {stream ? <video ref={previewRef} autoPlay muted playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%" }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} onDurationChange={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); }} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%", visibility: inGap ? "hidden" : "visible" }} />}
+          {stream ? <video ref={previewRef} autoPlay muted playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%" }} /> : <video ref={resultVideoRef} src={resultUrl} playsInline onLoadedMetadata={(event) => updateSourceSize(event.currentTarget)} onResize={(event) => updateSourceSize(event.currentTarget)} onDurationChange={(event) => { const duration = event.currentTarget.duration; if (Number.isFinite(duration) && duration > 0) { setSourceDuration(duration); setClips((current) => current.length ? current : [{ id: crypto.randomUUID(), start: 0, end: duration }]); } }} className={"absolute inset-0 size-full " + (fullSource ? "object-contain" : "object-cover")} style={{ objectPosition: activeCrop.x + "% " + activeCrop.y + "%", visibility: inGap ? "hidden" : "visible" }} />}
         </div> : <div className="space-y-3 text-center"><p className="text-sm text-muted-foreground">Choose a screen, window, or tab to start.</p><Button size="sm" variant="outline" onClick={() => void chooseSource()} disabled={busy || preparingRecording}>Choose what to record</Button></div>}
       </div>
-      {result && resultUrl && clips.length > 0 && <div className="shrink-0"><RecordingTimeline key={resultUrl} videoRef={resultVideoRef} recording={result} hasAudio={hasAudio} clips={clips} onChange={setClips} onGapChange={setInGap} disabled={busy} /></div>}
+      {result && resultUrl && clips.length > 0 && <div className="shrink-0"><RecordingTimeline key={resultUrl} videoRef={resultVideoRef} recording={result} sourceDuration={sourceDuration} hasAudio={hasAudio} clips={clips} onChange={setClips} onGapChange={setInGap} disabled={busy || preparingRecording} /></div>}
     </main>
   </div>;
 }
