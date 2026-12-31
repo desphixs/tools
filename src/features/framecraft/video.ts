@@ -21,8 +21,12 @@ export async function loadVideo(blob: Blob): Promise<{ video: HTMLVideoElement; 
   }
 }
 
-export function recorderMimeType(): string {
-  return ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm", "video/mp4"].find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+export type RecordingFormat = "mp4" | "mkv" | "webm";
+
+export function recorderMimeType(preferred: RecordingFormat = "webm"): string {
+  const mp4 = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4"];
+  const webm = ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm"];
+  return (preferred === "mp4" ? [...mp4, ...webm] : [...webm, ...mp4]).find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
